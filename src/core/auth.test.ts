@@ -1,7 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AuthenticationError, createAuth, seedOwnerCredential, type AuthDeps } from './auth.ts';
-import { createInMemoryCredentialStore } from './credentials.ts';
+import {
+  ARGON2_PARAMS,
+  createInMemoryCredentialStore,
+  hashPassword,
+  verifyPassword,
+} from './credentials.ts';
 import type { InMemoryCore } from './in-memory.ts';
 import { RoleViolationError } from './seam.ts';
 
@@ -32,6 +37,15 @@ async function seedOwner(deps: AuthDeps) {
   await seedOwnerCredential(deps, credential);
   return credential;
 }
+
+test('Production Argon2id params stay under the Workers CPU and memory ceiling', () => {
+  assert.ok(ARGON2_PARAMS.m <= 256, `Argon2id m=${ARGON2_PARAMS.m} exceeds the Workers-safe 256 KiB ceiling`);
+  assert.ok(ARGON2_PARAMS.t <= 1, `Argon2id t=${ARGON2_PARAMS.t} exceeds one pass`);
+  assert.ok(ARGON2_PARAMS.p <= 1, `Argon2id p=${ARGON2_PARAMS.p} exceeds one lane`);
+  const hash = hashPassword('workers-safe-profile');
+  assert.match(hash, /^\$argon2id\$v=19\$m=256,t=1,p=1\$/);
+  assert.equal(verifyPassword(hash, 'workers-safe-profile'), true);
+});
 
 test('Owner credential is an Argon2 hash and sign-in yields a short-lived token', async () => {
   const { deps, store, time, auth } = setup();
@@ -72,8 +86,8 @@ test('Tampered tokens are rejected', async () => {
 test('Owner creates two Worker credentials and each Worker signs in', async () => {
   const { deps, auth } = setup();
   const ownerToken = await auth.signIn(await seedOwner(deps));
-  const workerA = { username: crypto.randomUUID(), password: crypto.randomUUID() };
-  const workerB = { username: crypto.randomUUID(), password: crypto.randomUUID() };
+  const workerA = { username: crypto.randomUUID(), password: crypto.randomUUID(), shift: 'morning' as const };
+  const workerB = { username: crypto.randomUUID(), password: crypto.randomUUID(), shift: 'afternoon' as const };
 
   await auth.createWorkerCredential(ownerToken, workerA);
   await auth.createWorkerCredential(ownerToken, workerB);
@@ -83,13 +97,19 @@ test('Owner creates two Worker credentials and each Worker signs in', async () =
   assert.notEqual(tokenA, tokenB);
   assert.equal((await auth.coreFor(tokenA)).role, 'worker');
   assert.equal((await auth.coreFor(tokenB)).role, 'worker');
+  assert.equal((await auth.identityFor(tokenA)).shift, 'morning');
+  assert.equal((await auth.identityFor(tokenB)).shift, 'afternoon');
   await assert.rejects(() => auth.createWorkerCredential(ownerToken, workerA), /already exists/);
+  await assert.rejects(
+    () => auth.createWorkerCredential(ownerToken, { ...workerA, username: crypto.randomUUID(), shift: 'night' as 'morning' }),
+    /Invalid shift/,
+  );
 });
 
 test('Worker token cannot reach Owner commands', async () => {
   const { deps, auth } = setup();
   const ownerToken = await auth.signIn(await seedOwner(deps));
-  const worker = { username: crypto.randomUUID(), password: crypto.randomUUID() };
+  const worker = { username: crypto.randomUUID(), password: crypto.randomUUID(), shift: 'afternoon' as const };
   await auth.createWorkerCredential(ownerToken, worker);
   const workerToken = await auth.signIn(worker);
 
@@ -98,7 +118,11 @@ test('Worker token cannot reach Owner commands', async () => {
   assert.throws(() => core.execute('createProduct', { name: 'expresso' }), RoleViolationError);
   assert.deepEqual((core as InMemoryCore).executed, []);
   await assert.rejects(
-    () => auth.createWorkerCredential(workerToken, { username: crypto.randomUUID(), password: crypto.randomUUID() }),
+    () => auth.createWorkerCredential(workerToken, {
+      username: crypto.randomUUID(),
+      password: crypto.randomUUID(),
+      shift: 'morning',
+    }),
     RoleViolationError,
   );
 });

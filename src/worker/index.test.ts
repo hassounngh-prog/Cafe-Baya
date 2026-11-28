@@ -1,13 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from './index.ts';
+import { createD1CatalogueStore, type CatalogueStore, type D1CatalogueDatabase } from '../core/catalogue.ts';
 import type { CredentialRecord, D1CredentialDatabase } from '../core/credentials.ts';
 import type { D1SaleDatabase } from '../core/sales.ts';
 import type { D1StockDatabase } from '../core/stock.ts';
-import type { Role } from '../core/seam.ts';
+import type { Role, Shift } from '../core/seam.ts';
 
 // Minimal D1 stub: credentials are inserted/looked up by username; stock counts are an append-only movement log.
 type Movement = { id: string; product: string; location: string; quantity: number; kind: string };
+type ProductRow = { name: string; unitPrice: number; unitLabel: string; category: string };
 type Sale = {
   id: string;
   idempotencyKey: string;
@@ -28,19 +30,34 @@ type Undo = {
   undoneAt: string;
 };
 
-function fakeD1(): D1CredentialDatabase & D1StockDatabase & D1SaleDatabase {
+function fakeD1(): D1CredentialDatabase & D1StockDatabase & D1SaleDatabase & D1CatalogueDatabase {
   const credentials = new Map<string, CredentialRecord>();
   const movements: Movement[] = [];
   const sales: Sale[] = [];
   const undos: Undo[] = [];
+  const categories: string[] = [];
+  const products: ProductRow[] = [];
   const statement = (sql: string, values: unknown[]) => ({
     bind(...next: unknown[]) {
       return statement(sql, next);
     },
     async run() {
       if (sql.startsWith('INSERT INTO credentials')) {
-        const [id, username, role, passwordHash] = values as [string, string, Role, string];
-        credentials.set(username, { id, username, role, passwordHash });
+        const [id, username, role, passwordHash, shift] = values as [string, string, Role, string, Shift | null];
+        credentials.set(username, { id, username, role, passwordHash, ...(shift ? { shift } : {}) });
+      } else if (sql.startsWith('INSERT INTO categories')) {
+        categories.push(values[0] as string);
+      } else if (sql.startsWith('INSERT INTO products')) {
+        const [name, unitPrice, unitLabel, category] = values as [string, number, string, string];
+        products.push({ name, unitPrice, unitLabel, category });
+      } else if (sql.startsWith('UPDATE products SET name')) {
+        const [newName, currentName] = values as [string, string];
+        const product = products.find((item) => item.name === currentName);
+        if (product) product.name = newName;
+      } else if (sql.startsWith('UPDATE products SET unit_price')) {
+        const [unitPrice, name] = values as [number, string];
+        const product = products.find((item) => item.name === name);
+        if (product) product.unitPrice = unitPrice;
       } else if (sql.startsWith('INSERT INTO stock_movements')) {
         const [id, product, location, quantity, kind] = values as [string, string, string, number, string];
         movements.push({ id, product, location, quantity, kind });
@@ -78,6 +95,12 @@ function fakeD1(): D1CredentialDatabase & D1StockDatabase & D1SaleDatabase {
       return null as T;
     },
     async all<T>() {
+      if (sql.startsWith('SELECT name FROM categories')) {
+        return { results: categories.map((name) => ({ name })) as T[] };
+      }
+      if (sql.startsWith('SELECT name, unit_price AS unitPrice')) {
+        return { results: products.map((product) => ({ ...product })) as T[] };
+      }
       if (sql.startsWith('SELECT id, idempotency_key')) {
         return { results: sales.map((sale) => ({ ...sale })) as T[] };
       }
@@ -171,7 +194,7 @@ test('Owner drives the catalogue over HTTP; unauthenticated and Worker access is
     products: [{ name: 'espresso', unitPrice: 3, unitLabel: 'cup', category: 'coffee' }],
   });
 
-  const workerCredential = { username: 'worker', password: 'worker-password' };
+  const workerCredential = { username: 'worker', password: 'worker-password', shift: 'morning' as const };
   assert.equal((await request('/auth/worker-credentials', 'POST', workerCredential, token)).status, 201);
   const workerSignedIn = await request('/auth/sign-in', 'POST', workerCredential);
   const { token: workerToken } = (await workerSignedIn.json()) as { token: string };
@@ -228,7 +251,7 @@ test('Owner sets immutable opening counts in D1; Worker and unauthenticated acce
     401,
   );
 
-  const workerCredential = { username: 'worker-opening', password: 'worker-password' };
+  const workerCredential = { username: 'worker-opening', password: 'worker-password', shift: 'morning' as const };
   assert.equal((await request('/auth/worker-credentials', 'POST', workerCredential, token)).status, 201);
   const workerSignedIn = await request('/auth/sign-in', 'POST', workerCredential);
   const { token: workerToken } = (await workerSignedIn.json()) as { token: string };
@@ -259,7 +282,7 @@ test('Offline SaleEntries sync append-only: Shift gating, price snapshot, Compto
   assert.equal((await request('/stock/opening-count', 'POST', { product: 'latte', location: 'debou', quantity: 20 }, token)).status, 201);
   assert.equal((await request('/stock/opening-count', 'POST', { product: 'latte', location: 'comptoir', quantity: 5 }, token)).status, 201);
 
-  const credential = { username: 'worker-sync', password: 'worker-password' };
+  const credential = { username: 'worker-sync', password: 'worker-password', shift: 'morning' as const };
   assert.equal((await request('/auth/worker-credentials', 'POST', credential, token)).status, 201);
   const workerSignIn = await request('/auth/sign-in', 'POST', credential);
   const { token: workerToken } = (await workerSignIn.json()) as { token: string };
@@ -339,8 +362,8 @@ test('A Worker undoes their own last SaleEntry over HTTP; identity comes from th
     201,
   );
 
-  const credential = { username: 'worker-undo', password: 'worker-password' };
-  const other = { username: 'worker-other', password: 'worker-password' };
+  const credential = { username: 'worker-undo', password: 'worker-password', shift: 'morning' as const };
+  const other = { username: 'worker-other', password: 'worker-password', shift: 'afternoon' as const };
   assert.equal((await request('/auth/worker-credentials', 'POST', credential, token)).status, 201);
   assert.equal((await request('/auth/worker-credentials', 'POST', other, token)).status, 201);
   const { token: workerToken } = (await (await request('/auth/sign-in', 'POST', credential)).json()) as { token: string };
@@ -416,33 +439,37 @@ test('Owner reads per-Shift and Combined Totals derived from synced SaleEntries 
     name: 'flat white', unitPrice: 3, unitLabel: 'cup', category: 'totals-coffee',
   }, token)).status, 201);
 
-  const credential = { username: 'worker-totals', password: 'worker-password' };
-  assert.equal((await request('/auth/worker-credentials', 'POST', credential, token)).status, 201);
-  const { token: workerToken } = (await (await request('/auth/sign-in', 'POST', credential)).json()) as { token: string };
+  const morningWorker = { username: 'worker-totals-am', password: 'worker-password', shift: 'morning' as const };
+  const afternoonWorker = { username: 'worker-totals-pm', password: 'worker-password', shift: 'afternoon' as const };
+  assert.equal((await request('/auth/worker-credentials', 'POST', morningWorker, token)).status, 201);
+  assert.equal((await request('/auth/worker-credentials', 'POST', afternoonWorker, token)).status, 201);
+  const { token: morningToken } = (await (await request('/auth/sign-in', 'POST', morningWorker)).json()) as { token: string };
+  const { token: afternoonToken } = (await (await request('/auth/sign-in', 'POST', afternoonWorker)).json()) as { token: string };
   const workerId = (issued: string): string =>
     (JSON.parse(Buffer.from(issued.slice(0, issued.indexOf('.')), 'base64url').toString('utf8')) as { sub: string }).sub;
 
-  const entry = (id: string, shift: string, recordedAt: string) => ({
+  const entry = (id: string, shift: string, recordedAt: string, worker: string) => ({
     id,
     idempotencyKey: `totals-key-${id}`,
     product: 'flat white',
-    worker: workerId(workerToken),
+    worker,
     shift,
     recordedAt,
   });
   const batch = [
-    entry('tm', 'morning', `${date}T08:00:00Z`), // 09:00 Tunisia
-    entry('ta', 'afternoon', `${date}T13:00:00Z`), // 14:00 Tunisia
+    entry('tm', 'morning', `${date}T08:00:00Z`, workerId(morningToken)), // 09:00 Tunisia
+    entry('ta', 'afternoon', `${date}T13:00:00Z`, workerId(afternoonToken)), // 14:00 Tunisia
   ];
-  assert.equal((await request('/sale-entries/sync', 'POST', { entries: batch }, workerToken)).status, 200);
+  assert.equal((await request('/sale-entries/sync', 'POST', { entries: [batch[0]] }, morningToken)).status, 200);
+  assert.equal((await request('/sale-entries/sync', 'POST', { entries: [batch[1]] }, afternoonToken)).status, 200);
 
   const undo = await request('/sale-entries/undo', 'POST', {
     id: 'totals-undo', targetId: 'ta', undoneAt: `${date}T13:01:00Z`,
-  }, workerToken);
+  }, afternoonToken);
   assert.equal(undo.status, 200);
 
   assert.equal((await request(`/totals?date=${date}`, 'GET', {})).status, 401);
-  assert.equal((await request(`/totals?date=${date}`, 'GET', {}, workerToken)).status, 403);
+  assert.equal((await request(`/totals?date=${date}`, 'GET', {}, morningToken)).status, 403);
   assert.equal((await request('/totals', 'GET', {}, token)).status, 400);
 
   const totals = await request(`/totals?date=${date}`, 'GET', {}, token);
@@ -486,7 +513,7 @@ test('Owner records a Transfer over HTTP; Workers and unauthenticated callers ar
     201,
   );
 
-  const credential = { username: 'worker-transfer', password: 'worker-password' };
+  const credential = { username: 'worker-transfer', password: 'worker-password', shift: 'morning' as const };
   assert.equal((await request('/auth/worker-credentials', 'POST', credential, token)).status, 201);
   const { token: workerToken } = (await (await request('/auth/sign-in', 'POST', credential)).json()) as { token: string };
 
@@ -507,4 +534,68 @@ test('Owner records a Transfer over HTTP; Workers and unauthenticated callers ar
       { location: 'comptoir', quantity: 3 },
     ],
   );
+});
+
+test('Catalogue state is shared by independent store instances, not held per caller', async () => {
+  const db = fakeD1();
+  const writer: CatalogueStore = createD1CatalogueStore(db);
+  const reader: CatalogueStore = createD1CatalogueStore(db);
+  await writer.createCategory('coffee');
+  await writer.createProduct({ name: 'expresso', unitPrice: 2.5, unitLabel: 'cup', category: 'coffee' });
+  assert.deepEqual(await reader.catalogue(), {
+    categories: ['coffee'],
+    products: [{ name: 'expresso', unitPrice: 2.5, unitLabel: 'cup', category: 'coffee' }],
+  });
+  await writer.createProduct({ name: 'cappuccino', unitPrice: 3, unitLabel: 'cup', category: 'coffee' });
+  assert.equal((await reader.catalogue()).products.length, 2);
+});
+
+test('The server derives a Worker Shift from the credential and refuses taps outside that window', async () => {
+  const signedIn = await request('/auth/sign-in', 'POST', {
+    username: env.OWNER_USERNAME,
+    password: env.OWNER_PASSWORD,
+  });
+  const { token } = (await signedIn.json()) as { token: string };
+  assert.equal((await request('/catalogue/categories', 'POST', { name: 'shift-coffee' }, token)).status, 201);
+  assert.equal((await request('/catalogue/products', 'POST', {
+    name: 'shift latte', unitPrice: 5, unitLabel: 'cup', category: 'shift-coffee',
+  }, token)).status, 201);
+
+  const morning = { username: 'worker-shift-am', password: 'worker-password', shift: 'morning' as const };
+  const afternoon = { username: 'worker-shift-pm', password: 'worker-password', shift: 'afternoon' as const };
+  assert.equal((await request('/auth/worker-credentials', 'POST', morning, token)).status, 201);
+  assert.equal((await request('/auth/worker-credentials', 'POST', afternoon, token)).status, 201);
+  const { token: morningToken } = (await (await request('/auth/sign-in', 'POST', morning)).json()) as { token: string };
+  const { token: afternoonToken } = (await (await request('/auth/sign-in', 'POST', afternoon)).json()) as { token: string };
+  const idOf = (issued: string): string =>
+    (JSON.parse(Buffer.from(issued.slice(0, issued.indexOf('.')), 'base64url').toString('utf8')) as { sub: string }).sub;
+  const tap = (id: string, recordedAt: string, shift: string, worker: string) => ({
+    id, idempotencyKey: `shift-key-${id}`, product: 'shift latte', worker, shift, recordedAt,
+  });
+
+  // A morning Worker claiming the afternoon Shift is accepted as morning: the body does not choose the Shift.
+  const inside = await request('/sale-entries/sync', 'POST', {
+    entries: [tap('s-am', '2026-12-03T08:00:00Z', 'afternoon', idOf(morningToken))], // 09:00 Tunisia
+  }, morningToken);
+  assert.equal(inside.status, 200);
+  const entries = ((await (await request('/sale-entries', 'GET', {}, token)).json()) as {
+    entries: { id: string; shift: string }[];
+  }).entries;
+  assert.equal(entries.find((entry) => entry.id === 's-am')?.shift, 'morning');
+
+  // The same Worker tapping in the afternoon window is refused, even with a morning body Shift.
+  const outside = await request('/sale-entries/sync', 'POST', {
+    entries: [tap('s-late', '2026-12-03T13:00:00Z', 'morning', idOf(morningToken))], // 14:00 Tunisia
+  }, morningToken);
+  assert.equal(outside.status, 400);
+  assert.match(await outside.text(), /outside assigned Shift/);
+
+  // An afternoon Worker may tap at that same instant; the stored Shift is the assigned one, not the body's.
+  assert.equal((await request('/sale-entries/sync', 'POST', {
+    entries: [tap('s-pm', '2026-12-03T13:00:00Z', 'morning', idOf(afternoonToken))],
+  }, afternoonToken)).status, 200);
+  const after = ((await (await request('/sale-entries', 'GET', {}, token)).json()) as {
+    entries: { id: string; shift: string }[];
+  }).entries;
+  assert.equal(after.find((entry) => entry.id === 's-pm')?.shift, 'afternoon');
 });

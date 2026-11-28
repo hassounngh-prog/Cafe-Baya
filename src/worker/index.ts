@@ -5,8 +5,8 @@ import {
   type AuthCore,
   type AuthDeps,
 } from '../core/auth.ts';
+import { createD1CatalogueStore, type CatalogueStore, type D1CatalogueDatabase } from '../core/catalogue.ts';
 import { createD1CredentialStore, type D1CredentialDatabase } from '../core/credentials.ts';
-import { createInMemoryCore } from '../core/in-memory.ts';
 import { createD1SaleStore, type D1SaleDatabase } from '../core/sales.ts';
 import { createD1StockStore, type D1StockDatabase } from '../core/stock.ts';
 import { buildDayTotals } from '../core/totals.ts';
@@ -15,23 +15,19 @@ import {
   buildUndo,
   RoleViolationError,
   type Location,
-  type OwnerCore,
   type Product,
   type SaleEntryInput,
+  type Shift,
   type UndoInput,
 } from '../core/seam.ts';
 
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
-  DB: D1CredentialDatabase & D1StockDatabase & D1SaleDatabase;
+  DB: D1CredentialDatabase & D1StockDatabase & D1SaleDatabase & D1CatalogueDatabase;
   OWNER_USERNAME: string;
   OWNER_PASSWORD: string;
   TOKEN_SECRET: string;
 }
-
-// The role-scoped seam stays live inside the Worker for the health probe and the catalogue.
-// shortcut: catalogue state is in-memory and per-isolate; move it to D1 when catalogue persistence ships.
-const core = createInMemoryCore('owner');
 
 let authPromise: Promise<AuthCore> | undefined;
 function authFor(env: Env): Promise<AuthCore> {
@@ -56,10 +52,10 @@ async function isOwner(request: Request, env: Env): Promise<boolean> {
   return caller.role === 'owner';
 }
 
-async function catalogueWrite(request: Request, env: Env, write: (owner: OwnerCore) => void): Promise<Response> {
+async function catalogueWrite(request: Request, env: Env, write: (store: CatalogueStore) => Promise<void>): Promise<Response> {
   try {
     if (!(await isOwner(request, env))) return new Response('Forbidden', { status: 403 });
-    write(core.asOwner());
+    await write(createD1CatalogueStore(env.DB));
     return new Response(null, { status: 201 });
   } catch (error) {
     if (error instanceof AuthenticationError) return new Response('Unauthorized', { status: 401 });
@@ -73,7 +69,7 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     if (path === '/health') {
-      return Response.json({ status: 'ok', role: core.role });
+      return Response.json({ status: 'ok', role: 'owner' });
     }
 
     if (path === '/auth/sign-in' && request.method === 'POST') {
@@ -89,7 +85,7 @@ export default {
     if (path === '/auth/worker-credentials' && request.method === 'POST') {
       const header = request.headers.get('Authorization') ?? '';
       const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-      const input = (await request.json()) as { username: string; password: string };
+      const input = (await request.json()) as { username: string; password: string; shift: Shift };
       try {
         await (await authFor(env)).createWorkerCredential(token, input);
         return new Response(null, { status: 201 });
@@ -103,7 +99,7 @@ export default {
     if (path === '/catalogue' && request.method === 'GET') {
       try {
         if (!(await isOwner(request, env))) return new Response('Forbidden', { status: 403 });
-        return Response.json(core.asOwner().catalogue());
+        return Response.json(await createD1CatalogueStore(env.DB).catalogue());
       } catch (error) {
         if (error instanceof AuthenticationError) return new Response('Unauthorized', { status: 401 });
         throw error;
@@ -112,25 +108,25 @@ export default {
 
     if (path === '/catalogue/categories' && request.method === 'POST') {
       const { name } = (await request.json()) as { name: string };
-      return catalogueWrite(request, env, (owner) => owner.createCategory(name));
+      return catalogueWrite(request, env, (store) => store.createCategory(name));
     }
 
     if (path === '/catalogue/products' && request.method === 'POST') {
       const input = (await request.json()) as Product;
-      return catalogueWrite(request, env, (owner) => owner.createProduct(input));
+      return catalogueWrite(request, env, (store) => store.createProduct(input));
     }
 
     if (path === '/catalogue/products/rename' && request.method === 'POST') {
       const { currentName, newName } = (await request.json()) as { currentName: string; newName: string };
-      return catalogueWrite(request, env, (owner) => owner.renameProduct(currentName, newName));
+      return catalogueWrite(request, env, (store) => store.renameProduct(currentName, newName));
     }
 
     if (path === '/catalogue/products/price' && request.method === 'POST') {
       const { name, unitPrice } = (await request.json()) as { name: string; unitPrice: number };
-      return catalogueWrite(request, env, (owner) => owner.changeUnitPrice(name, unitPrice));
+      return catalogueWrite(request, env, (store) => store.changeUnitPrice(name, unitPrice));
     }
 
-    // Opening stock lives in D1, not in the per-isolate catalogue core.
+    // Opening stock lives in D1 alongside the catalogue.
     if (path === '/stock' && request.method === 'GET') {
       try {
         if (!(await isOwner(request, env))) return new Response('Forbidden', { status: 403 });
@@ -153,7 +149,8 @@ export default {
       };
       try {
         if (!(await isOwner(request, env))) return new Response('Forbidden', { status: 403 });
-        if (!core.asOwner().catalogue().products.some((item) => item.name === product)) {
+        const catalogue = await createD1CatalogueStore(env.DB).catalogue();
+        if (!catalogue.products.some((item) => item.name === product)) {
           return new Response('Unknown product', { status: 400 });
         }
         await createD1StockStore(env.DB).setOpeningCount(product, location, quantity);
@@ -170,7 +167,8 @@ export default {
       const { product, quantity } = (await request.json()) as { product: string; quantity: number };
       try {
         if (!(await isOwner(request, env))) return new Response('Forbidden', { status: 403 });
-        if (!core.asOwner().catalogue().products.some((item) => item.name === product)) {
+        const catalogue = await createD1CatalogueStore(env.DB).catalogue();
+        if (!catalogue.products.some((item) => item.name === product)) {
           return new Response('Unknown product', { status: 400 });
         }
         await createD1StockStore(env.DB).transfer(product, quantity);
@@ -182,20 +180,21 @@ export default {
       }
     }
 
-    // Synced taps land in D1: validate Shift, snapshot Unit Price, append once, deduct Comptoir.
+    // Synced taps land in D1: the assigned Shift comes from the credential, never the tap body.
     if (path === '/sale-entries/sync' && request.method === 'POST') {
       try {
-        const caller = await (await authFor(env)).coreFor(bearerToken(request));
-        if (caller.role !== 'worker') return new Response('Forbidden', { status: 403 });
+        const identity = await (await authFor(env)).identityFor(bearerToken(request));
+        if (identity.role !== 'worker') return new Response('Forbidden', { status: 403 });
+        if (!identity.shift) return new Response('Worker has no assigned Shift', { status: 400 });
         const { entries } = (await request.json()) as { entries: SaleEntryInput[] };
         if (!Array.isArray(entries)) return new Response('SaleEntry batch required', { status: 400 });
-        const products = core.asOwner().catalogue().products;
+        const products = (await createD1CatalogueStore(env.DB).catalogue()).products;
         const store = createD1SaleStore(env.DB);
         let recorded = 0;
         for (const input of entries) {
           const product = products.find((item) => item.name === input?.product);
           if (!product) return new Response('Unknown product', { status: 400 });
-          const entry = buildSaleEntry(input, product.unitPrice);
+          const entry = buildSaleEntry({ ...input, shift: identity.shift }, product.unitPrice);
           if (!(await store.append(entry))) continue; // replayed idempotency key: no second entry
           await env.DB
             .prepare('INSERT INTO stock_movements (id, product, location, quantity, kind) VALUES (?, ?, ?, ?, ?)')
@@ -277,10 +276,9 @@ export default {
         if (caller.role !== 'worker') return new Response('Forbidden', { status: 403 });
         const quantities = await createD1SaleStore(env.DB).quantitiesByProduct();
         const byProduct = new Map(quantities.map((item) => [item.product, item.quantity]));
-        const products = core
-          .asOwner()
-          .catalogue()
-          .products.map(({ name, unitLabel }) => ({ name, unitLabel, quantity: byProduct.get(name) ?? 0 }));
+        const products = (await createD1CatalogueStore(env.DB).catalogue()).products.map(
+          ({ name, unitLabel }) => ({ name, unitLabel, quantity: byProduct.get(name) ?? 0 }),
+        );
         return Response.json({ products });
       } catch (error) {
         if (error instanceof AuthenticationError) return new Response('Unauthorized', { status: 401 });

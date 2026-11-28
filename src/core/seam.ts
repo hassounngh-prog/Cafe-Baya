@@ -81,6 +81,8 @@ export function buildTransferMovements(input: TransferInput): StockMovement[] {
 // One of the two fixed recording windows, in Tunisia time (Africa/Tunis, UTC+1 year-round).
 export type Shift = 'morning' | 'afternoon';
 
+export const SHIFTS: readonly Shift[] = ['morning', 'afternoon'];
+
 export const SHIFT_WINDOWS: Record<Shift, { start: number; end: number }> = {
   morning: { start: 6, end: 14 },
   afternoon: { start: 14, end: 22 },

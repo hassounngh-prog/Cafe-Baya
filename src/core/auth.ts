@@ -7,7 +7,7 @@ import {
   type HashParams,
 } from './credentials.ts';
 import { createInMemoryCore } from './in-memory.ts';
-import { RoleViolationError, type OperationsCore, type Role } from './seam.ts';
+import { RoleViolationError, SHIFTS, type OperationsCore, type Role, type Shift } from './seam.ts';
 
 export class AuthenticationError extends Error {
   constructor(message: string) {
@@ -27,9 +27,9 @@ export interface AuthDeps {
 
 export interface AuthCore {
   signIn(input: { username: string; password: string }): Promise<string>;
-  createWorkerCredential(token: string, input: { username: string; password: string }): Promise<void>;
+  createWorkerCredential(token: string, input: { username: string; password: string; shift: Shift }): Promise<void>;
   // Identity comes from the signed token, never from request bodies.
-  identityFor(token: string): Promise<{ id: string; role: Role }>;
+  identityFor(token: string): Promise<{ id: string; role: Role; shift?: Shift }>;
   coreFor(token: string): Promise<OperationsCore>;
 }
 
@@ -67,7 +67,7 @@ export function createAuth(deps: AuthDeps): AuthCore {
     return `${payload}.${toBase64url(new Uint8Array(signature))}`;
   };
 
-  const authenticate = async (token: string): Promise<{ id: string; role: Role }> => {
+  const authenticate = async (token: string): Promise<{ id: string; role: Role; shift?: Shift }> => {
     const separator = token.indexOf('.');
     if (separator < 1 || token.indexOf('.', separator + 1) !== -1) {
       throw new AuthenticationError('Invalid token');
@@ -79,7 +79,7 @@ export function createAuth(deps: AuthDeps): AuthCore {
     );
     if (!equalBytes(provided, expected)) throw new AuthenticationError('Invalid token');
 
-    let claims: { sub: string; role: Role; exp: number };
+    let claims: { sub: string; role: Role; exp: number; shift?: Shift };
     try {
       claims = JSON.parse(new TextDecoder().decode(fromBase64url(payload)));
     } catch {
@@ -89,12 +89,13 @@ export function createAuth(deps: AuthDeps): AuthCore {
       !claims ||
       typeof claims.sub !== 'string' ||
       (claims.role !== 'owner' && claims.role !== 'worker') ||
-      typeof claims.exp !== 'number'
+      typeof claims.exp !== 'number' ||
+      (claims.shift !== undefined && !SHIFTS.includes(claims.shift))
     ) {
       throw new AuthenticationError('Invalid token');
     }
     if (claims.exp <= now()) throw new AuthenticationError('Token expired');
-    return { id: claims.sub, role: claims.role };
+    return { id: claims.sub, role: claims.role, ...(claims.shift ? { shift: claims.shift } : {}) };
   };
 
   return {
@@ -103,13 +104,19 @@ export function createAuth(deps: AuthDeps): AuthCore {
       if (!record || !verifyPassword(record.passwordHash, password)) {
         throw new AuthenticationError('Invalid credentials');
       }
-      const claims = { sub: record.id, role: record.role, exp: now() + ttlMs };
+      const claims = {
+        sub: record.id,
+        role: record.role,
+        exp: now() + ttlMs,
+        ...(record.shift ? { shift: record.shift } : {}),
+      };
       return sign(toBase64url(encoder.encode(JSON.stringify(claims))));
     },
 
-    async createWorkerCredential(token, { username, password }) {
+    async createWorkerCredential(token, { username, password, shift }) {
       const { role } = await authenticate(token);
       if (role !== 'owner') throw new RoleViolationError(role, "command 'createWorkerCredential'");
+      if (!SHIFTS.includes(shift)) throw new Error('Invalid shift');
       if (await deps.store.findByUsername(username)) {
         throw new Error('Credential already exists');
       }
@@ -118,6 +125,7 @@ export function createAuth(deps: AuthDeps): AuthCore {
         username,
         role: 'worker',
         passwordHash: hashPassword(password, params),
+        shift,
       });
     },
 

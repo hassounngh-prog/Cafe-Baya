@@ -1,17 +1,20 @@
 import { argon2id } from '@noble/hashes/argon2';
 import { bytesToHex, hexToBytes, randomBytes, utf8ToBytes } from '@noble/hashes/utils';
-import type { Role } from './seam.ts';
+import type { Role, Shift } from './seam.ts';
 
 export type HashParams = { t: number; m: number; p: number };
 
-// OWASP Argon2id minimum: 19 MiB, 2 passes, one lane.
-export const ARGON2_PARAMS: HashParams = { t: 2, m: 19456, p: 1 };
+// Workers-safe Argon2id profile: 256 KiB, one pass, one lane (free-tier CPU ceiling).
+// Existing hashes keep their embedded params; credentials must be rehashed after this change.
+export const ARGON2_PARAMS: HashParams = { t: 1, m: 256, p: 1 };
 
 export interface CredentialRecord {
   id: string;
   username: string;
   role: Role;
   passwordHash: string;
+  // Only Workers have an assigned Shift; Owners and legacy records may omit it.
+  shift?: Shift;
 }
 
 export interface CredentialStore {
@@ -80,13 +83,13 @@ export function createD1CredentialStore(db: D1CredentialDatabase): CredentialSto
   return {
     async insert(record) {
       await db
-        .prepare('INSERT INTO credentials (id, username, role, password_hash) VALUES (?, ?, ?, ?)')
-        .bind(record.id, record.username, record.role, record.passwordHash)
+        .prepare('INSERT INTO credentials (id, username, role, password_hash, shift) VALUES (?, ?, ?, ?, ?)')
+        .bind(record.id, record.username, record.role, record.passwordHash, record.shift ?? null)
         .run();
     },
     async findByUsername(username) {
       const row = await db
-        .prepare('SELECT id, username, role, password_hash AS passwordHash FROM credentials WHERE username = ?')
+        .prepare('SELECT id, username, role, password_hash AS passwordHash, shift FROM credentials WHERE username = ?')
         .bind(username)
         .first<CredentialRecord>();
       return row ?? undefined;

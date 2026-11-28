@@ -20,6 +20,8 @@ test('dashboard entry point wires the Owner forms and pins Astryx/React', () => 
 
   assert.match(app, /fetch\('\/auth\/sign-in'/);
   assert.match(app, /fetch\('\/auth\/worker-credentials'/);
+  assert.match(app, /Assigned Shift/);
+  assert.match(app, /shift: workerShift/);
   assert.match(app, /'\/catalogue'/);
   assert.match(app, /'\/catalogue\/categories'/);
   assert.match(app, /'\/catalogue\/products'/);

@@ -57,6 +57,7 @@ export function App() {
   const [ownerPassword, setOwnerPassword] = useState('');
   const [workerUsername, setWorkerUsername] = useState('');
   const [workerPassword, setWorkerPassword] = useState('');
+  const [workerShift, setWorkerShift] = useState<'morning' | 'afternoon'>('morning');
   const [notice, setNotice] = useState<Notice>({ kind: 'idle', message: '' });
   const [categories, setCategories] = useState<string[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -191,7 +192,7 @@ export function App() {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ username: workerUsername, password: workerPassword }),
+        body: JSON.stringify({ username: workerUsername, password: workerPassword, shift: workerShift }),
       });
       if (!response.ok) throw new Error('create failed');
       setWorkerPassword('');
@@ -334,6 +335,13 @@ export function App() {
               <Heading level={2}>Create Worker credential</Heading>
               <TextInput label="Worker username" value={workerUsername} onChange={setWorkerUsername} isRequired />
               <TextInput label="Password" type="password" value={workerPassword} onChange={setWorkerPassword} isRequired />
+              <label>
+                <Text>Assigned Shift</Text>
+                <select value={workerShift} onChange={(event) => setWorkerShift(event.target.value as 'morning' | 'afternoon')} required>
+                  <option value="morning">Morning, 06:00–14:00</option>
+                  <option value="afternoon">Afternoon, 14:00–22:00</option>
+                </select>
+              </label>
               <Button type="submit" label="Create Worker credential" variant="primary" />
             </VStack>
           </form>
