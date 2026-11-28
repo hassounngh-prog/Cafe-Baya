@@ -2,7 +2,7 @@
 
 ## 1. Product Purpose
 
-One café, internal use. Writers record product quantities on their own Android devices during their shift; the Owner reviews sales, quantities, and money in a remote dashboard. This is not a platform for multiple businesses.
+One café, internal use. Workers record product quantities on their own Android devices during their shift; the Owner reviews sales, quantities, and money in a remote dashboard. This is not a platform for multiple businesses.
 
 All dates and times in the app are Tunisia time.
 
@@ -10,7 +10,7 @@ All dates and times in the app are Tunisia time.
 
 - One physical location.
 - Two fixed shifts: morning 06:00–14:00, afternoon 14:00–22:00, Tunisia time.
-- Four staff. Two of them are Writers (one per shift), each with their own credential and device. The other two staff do not use the app.
+- Four staff. Two of them are Workers (one per shift), each with their own credential and device. The other two staff do not use the app.
 - Sit-in and takeaway are service modes of the café but are not recorded in V1.
 - Payments are cash-only. Workers see quantities only; money figures appear only in the dashboard.
 
@@ -20,22 +20,22 @@ All dates and times in the app are Tunisia time.
 
 Uses the remote dashboard. May read all views and write products, categories, prices, unit labels, opening stock counts, Transfers, and credentials. Cannot create a SaleEntry.
 
-### Writer
+### Worker
 
 A staff member with their own credential on their own device. Records product quantities during their assigned Shift window only. Sees quantities, never Unit Prices or money totals. May Undo only their own last SaleEntry within 2 minutes.
 
 ## 4. SaleEntry Recording
 
-- One tap creates one immutable SaleEntry: Product, one unit, Writer, timestamp, and a snapshot of the Product's Unit Price.
+- One tap creates one immutable SaleEntry: Product, one unit, Worker, timestamp, and a snapshot of the Product's Unit Price.
 - Additional units mean additional taps. There is no quantity picker.
 - No Order, Ticket, basket, or service-type field exists in V1.
-- Entries are blocked outside the Writer's assigned Shift window.
+- Entries are blocked outside the Worker's assigned Shift window.
 - The Android app remains usable without an internet connection.
 
 ## 5. History and Undo
 
 - The full history is append-only: no record is edited or deleted.
-- A Writer may Undo only their own most recent SaleEntry, within 2 minutes of that entry and while their Shift is still open.
+- A Worker may Undo only their own most recent SaleEntry, within 2 minutes of that entry and while their Shift is still open.
 - An Undo is recorded as an action in the history. It reverses the quantity, money, and stock effect of the original entry; the original entry remains visible.
 
 ## 6. Products, Categories, and Prices
@@ -55,7 +55,7 @@ A staff member with their own credential on their own device. Records product qu
 
 ## 8. Connectivity and Sync
 
-- Each Writer device stores its own SaleEntry records locally and remains usable offline.
+- Each Worker device stores its own SaleEntry records locally and remains usable offline.
 - When connectivity is available, entries sync append-only to a central store. The dashboard reads the central store only.
 - Remote dashboard access requires connectivity.
 
@@ -76,7 +76,7 @@ V1 is limited to the rules above. In particular, V1 does not include:
 
 - Sit-in/takeaway tracking, Orders, Tickets, baskets, quantity pickers, or cash-drawer reconciliation.
 - Editing or deleting recorded history; the 2-minute Undo is the only correction path.
-- Automatic stock thresholds, stock receiving, purchasing, wastage, corrections, or Transfers recorded by Writers.
+- Automatic stock thresholds, stock receiving, purchasing, wastage, corrections, or Transfers recorded by Workers.
 - Ingredient, recipe, or bill-of-material consumption rules.
 - Categories with attached rules.
 - More than one café location, or non-cash payments.
@@ -86,7 +86,7 @@ V1 is limited to the rules above. In particular, V1 does not include:
 These are business data or implementation choices, not V1 rules:
 
 - The actual product list, prices, unit labels, category names, and opening stock quantities.
-- Which two staff members hold the Writer credentials.
+- Which two staff members hold the Worker credentials.
 - Technology, storage, sync and credential choices are recorded in `docs/adr/`; this document stays free of implementation detail.
 - Exact dashboard layout.
 

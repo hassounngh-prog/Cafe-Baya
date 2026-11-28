@@ -68,7 +68,12 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
-    if (path === '/health') {
+    // A browser navigation to a page URL must not be answered by a same-path API GET route.
+    const wantsPage =
+      request.method === 'GET' &&
+      ((request.headers.get('accept') ?? '').includes('text/html') ||
+        request.headers.get('sec-fetch-mode') === 'navigate');
+    if (path === '/health' && !wantsPage) {
       return Response.json({ status: 'ok', role: 'owner' });
     }
 
@@ -96,7 +101,7 @@ export default {
       }
     }
 
-    if (path === '/catalogue' && request.method === 'GET') {
+    if (path === '/catalogue' && request.method === 'GET' && !wantsPage) {
       try {
         if (!(await isOwner(request, env))) return new Response('Forbidden', { status: 403 });
         return Response.json(await createD1CatalogueStore(env.DB).catalogue());
@@ -127,7 +132,7 @@ export default {
     }
 
     // Opening stock lives in D1 alongside the catalogue.
-    if (path === '/stock' && request.method === 'GET') {
+    if (path === '/stock' && request.method === 'GET' && !wantsPage) {
       try {
         if (!(await isOwner(request, env))) return new Response('Forbidden', { status: 403 });
         const store = createD1StockStore(env.DB);
@@ -239,7 +244,7 @@ export default {
     }
 
     // Owner reads the central SaleEntry log; dashboard shows the recorded quantity.
-    if (path === '/sale-entries' && request.method === 'GET') {
+    if (path === '/sale-entries' && request.method === 'GET' && !wantsPage) {
       try {
         if (!(await isOwner(request, env))) return new Response('Forbidden', { status: 403 });
         const store = createD1SaleStore(env.DB);
@@ -255,7 +260,7 @@ export default {
     }
 
     // Per-Shift and Combined Totals are derived from recorded SaleEntries and Undos, never guessed.
-    if (path === '/totals' && request.method === 'GET') {
+    if (path === '/totals' && request.method === 'GET' && !wantsPage) {
       try {
         if (!(await isOwner(request, env))) return new Response('Forbidden', { status: 403 });
         const date = url.searchParams.get('date') ?? '';
@@ -270,7 +275,7 @@ export default {
     }
 
     // A Worker sees Product quantities only: no Unit Price or money figures.
-    if (path === '/worker/products' && request.method === 'GET') {
+    if (path === '/worker/products' && request.method === 'GET' && !wantsPage) {
       try {
         const caller = await (await authFor(env)).coreFor(bearerToken(request));
         if (caller.role !== 'worker') return new Response('Forbidden', { status: 403 });
@@ -284,6 +289,12 @@ export default {
         if (error instanceof AuthenticationError) return new Response('Unauthorized', { status: 401 });
         throw error;
       }
+    }
+
+    // Unknown API requests must not fall through to the SPA shell.
+    const accept = request.headers.get('Accept')?.toLowerCase() ?? '';
+    if (accept.includes('application/json') || !['GET', 'HEAD'].includes(request.method)) {
+      return Response.json({ message: 'The requested API route does not exist.' }, { status: 404 });
     }
 
     return env.ASSETS.fetch(request);

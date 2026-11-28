@@ -599,3 +599,63 @@ test('The server derives a Worker Shift from the credential and refuses taps out
   }).entries;
   assert.equal(after.find((entry) => entry.id === 's-pm')?.shift, 'afternoon');
 });
+
+test('Known API routes keep their responses when the client sends Accept: application/json', async () => {
+  const health = await worker.fetch(
+    new Request('https://example.test/health', { headers: { Accept: 'application/json' } }),
+    env,
+  );
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { status: 'ok', role: 'owner' });
+
+  const catalogue = await worker.fetch(
+    new Request('https://example.test/catalogue', { headers: { Accept: 'application/json' } }),
+    env,
+  );
+  assert.equal(catalogue.status, 401); // still routed to auth, not swallowed by the 404 branch
+});
+
+test('An unknown API path with Accept: application/json returns a JSON 404, not the SPA shell', async () => {
+  const response = await worker.fetch(
+    new Request('https://example.test/api/does-not-exist', { headers: { Accept: 'application/json' } }),
+    env,
+  );
+  assert.equal(response.status, 404);
+  assert.match(response.headers.get('Content-Type') ?? '', /application\/json/);
+  const body = (await response.json()) as { message?: string };
+  assert.match(body.message ?? '', /route does not exist/i);
+});
+
+test('A non-GET request to an unknown path returns a JSON 404 without Accept: application/json', async () => {
+  const response = await worker.fetch(
+    new Request('https://example.test/does-not-exist', { method: 'DELETE', headers: { Accept: 'text/html' } }),
+    env,
+  );
+  assert.equal(response.status, 404);
+  assert.match(response.headers.get('Content-Type') ?? '', /application\/json/);
+  const body = (await response.json()) as { message?: string };
+  assert.match(body.message ?? '', /route does not exist/i);
+});
+
+test('Unknown browser GET and HEAD still delegate to the SPA assets', async () => {
+  const get = await worker.fetch(
+    new Request('https://example.test/dashboard/unknown', { headers: { Accept: 'text/html' } }),
+    env,
+  );
+  assert.equal(get.status, 200);
+  assert.equal(await get.text(), 'asset');
+
+  const head = await worker.fetch(new Request('https://example.test/dashboard/unknown', { method: 'HEAD' }), env);
+  assert.equal(head.status, 200);
+});
+
+test('Direct browser refresh on page URLs that share API paths serves the SPA shell', async () => {
+  for (const path of ['/catalogue', '/stock', '/sale-entries', '/totals']) {
+    const response = await worker.fetch(
+      new Request(`https://example.test${path}`, { headers: { Accept: 'text/html' } }),
+      env,
+    );
+    assert.equal(response.status, 200, path);
+    assert.equal(await response.text(), 'asset', path);
+  }
+});
