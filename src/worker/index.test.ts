@@ -1,0 +1,510 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import worker from './index.ts';
+import type { CredentialRecord, D1CredentialDatabase } from '../core/credentials.ts';
+import type { D1SaleDatabase } from '../core/sales.ts';
+import type { D1StockDatabase } from '../core/stock.ts';
+import type { Role } from '../core/seam.ts';
+
+// Minimal D1 stub: credentials are inserted/looked up by username; stock counts are an append-only movement log.
+type Movement = { id: string; product: string; location: string; quantity: number; kind: string };
+type Sale = {
+  id: string;
+  idempotencyKey: string;
+  product: string;
+  worker: string;
+  shift: string;
+  recordedAt: string;
+  unitPriceSnapshot: number;
+  quantity: number;
+};
+type Undo = {
+  id: string;
+  targetId: string;
+  worker: string;
+  product: string;
+  quantity: number;
+  unitPriceSnapshot: number;
+  undoneAt: string;
+};
+
+function fakeD1(): D1CredentialDatabase & D1StockDatabase & D1SaleDatabase {
+  const credentials = new Map<string, CredentialRecord>();
+  const movements: Movement[] = [];
+  const sales: Sale[] = [];
+  const undos: Undo[] = [];
+  const statement = (sql: string, values: unknown[]) => ({
+    bind(...next: unknown[]) {
+      return statement(sql, next);
+    },
+    async run() {
+      if (sql.startsWith('INSERT INTO credentials')) {
+        const [id, username, role, passwordHash] = values as [string, string, Role, string];
+        credentials.set(username, { id, username, role, passwordHash });
+      } else if (sql.startsWith('INSERT INTO stock_movements')) {
+        const [id, product, location, quantity, kind] = values as [string, string, string, number, string];
+        movements.push({ id, product, location, quantity, kind });
+      } else if (sql.startsWith('INSERT INTO sale_entries')) {
+        const [id, idempotencyKey, product, worker, shift, recordedAt, unitPriceSnapshot, quantity] = values as [
+          string, string, string, string, string, string, number, number,
+        ];
+        sales.push({ id, idempotencyKey, product, worker, shift, recordedAt, unitPriceSnapshot, quantity });
+      } else if (sql.startsWith('INSERT INTO undo_entries')) {
+        const [id, targetId, worker, product, quantity, unitPriceSnapshot, undoneAt] = values as [
+          string, string, string, string, number, number, string,
+        ];
+        undos.push({ id, targetId, worker, product, quantity, unitPriceSnapshot, undoneAt });
+      }
+      return undefined;
+    },
+    async first<T>() {
+      if (sql.startsWith('SELECT id, username')) {
+        const row = credentials.get(values[0] as string);
+        return (row ? { ...row } : null) as T;
+      }
+      if (sql.startsWith('SELECT id FROM stock_movements')) {
+        const [product, location] = values as [string, string];
+        const row = movements.find((movement) => movement.product === product && movement.location === location);
+        return (row ? { id: row.id } : null) as T;
+      }
+      if (sql.startsWith('SELECT id FROM sale_entries')) {
+        const row = sales.find((sale) => sale.idempotencyKey === values[0]);
+        return (row ? { id: row.id } : null) as T;
+      }
+      if (sql.startsWith('SELECT id FROM undo_entries')) {
+        const row = undos.find((undo) => undo.targetId === values[0]);
+        return (row ? { id: row.id } : null) as T;
+      }
+      return null as T;
+    },
+    async all<T>() {
+      if (sql.startsWith('SELECT id, idempotency_key')) {
+        return { results: sales.map((sale) => ({ ...sale })) as T[] };
+      }
+      if (sql.startsWith('SELECT id, target_id AS targetId')) {
+        return { results: undos.map((undo) => ({ ...undo })) as T[] };
+      }
+      if (sql.startsWith('SELECT product, SUM(quantity)')) {
+        const totals = new Map<string, number>();
+        for (const sale of sales) totals.set(sale.product, (totals.get(sale.product) ?? 0) + sale.quantity);
+        for (const undo of undos) totals.set(undo.product, (totals.get(undo.product) ?? 0) + undo.quantity);
+        return { results: [...totals].map(([product, quantity]) => ({ product, quantity })) as T[] };
+      }
+      if (sql.startsWith('SELECT product, location, quantity, kind')) {
+        return { results: movements.map((movement) => ({ ...movement })) as T[] };
+      }
+      if (sql.startsWith('SELECT product, location, quantity')) {
+        return {
+          results: movements
+            .filter((movement) => movement.kind === 'opening')
+            .map(({ product, location, quantity }) => ({ product, location, quantity })) as T[],
+        };
+      }
+      return { results: [] as T[] };
+    },
+  });
+  return { prepare: (sql) => statement(sql, []) };
+}
+
+const env = {
+  ASSETS: { async fetch() { return new Response('asset'); } },
+  DB: fakeD1(),
+  OWNER_USERNAME: 'owner',
+  OWNER_PASSWORD: 'owner-password',
+  TOKEN_SECRET: crypto.randomUUID(),
+};
+
+function request(path: string, method: string, body: object, token?: string): Promise<Response> {
+  return worker.fetch(
+    new Request(`https://example.test${path}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      ...(method === 'GET' ? {} : { body: JSON.stringify(body) }),
+    }),
+    env,
+  );
+}
+
+test('Owner drives the catalogue over HTTP; unauthenticated and Worker access is blocked', async () => {
+  const signedIn = await request('/auth/sign-in', 'POST', {
+    username: env.OWNER_USERNAME,
+    password: env.OWNER_PASSWORD,
+  });
+  assert.equal(signedIn.status, 200);
+  const { token } = (await signedIn.json()) as { token: string };
+
+  assert.equal((await request('/catalogue', 'GET', {}, 'not-a-token')).status, 401);
+  assert.equal((await request('/catalogue', 'GET', {})).status, 401);
+
+  assert.equal((await request('/catalogue/categories', 'POST', { name: 'coffee' }, token)).status, 201);
+  assert.equal(
+    (await request('/catalogue/products', 'POST', {
+      name: 'expresso',
+      unitPrice: 2,
+      unitLabel: 'cup',
+      category: 'coffee',
+    }, token)).status,
+    201,
+  );
+
+  const listed = await request('/catalogue', 'GET', {}, token);
+  assert.equal(listed.status, 200);
+  assert.deepEqual(await listed.json(), {
+    categories: ['coffee'],
+    products: [{ name: 'expresso', unitPrice: 2, unitLabel: 'cup', category: 'coffee' }],
+  });
+
+  assert.equal(
+    (await request('/catalogue/products/price', 'POST', { name: 'expresso', unitPrice: 3 }, token)).status,
+    201,
+  );
+  assert.equal(
+    (await request('/catalogue/products/rename', 'POST', { currentName: 'expresso', newName: 'espresso' }, token)).status,
+    201,
+  );
+  const updated = await (await request('/catalogue', 'GET', {}, token)).json();
+  assert.deepEqual(updated, {
+    categories: ['coffee'],
+    products: [{ name: 'espresso', unitPrice: 3, unitLabel: 'cup', category: 'coffee' }],
+  });
+
+  const workerCredential = { username: 'worker', password: 'worker-password' };
+  assert.equal((await request('/auth/worker-credentials', 'POST', workerCredential, token)).status, 201);
+  const workerSignedIn = await request('/auth/sign-in', 'POST', workerCredential);
+  const { token: workerToken } = (await workerSignedIn.json()) as { token: string };
+  assert.equal((await request('/catalogue', 'GET', {}, workerToken)).status, 403);
+});
+
+test('Owner sets immutable opening counts in D1; Worker and unauthenticated access is blocked', async () => {
+  const signedIn = await request('/auth/sign-in', 'POST', {
+    username: env.OWNER_USERNAME,
+    password: env.OWNER_PASSWORD,
+  });
+  const { token } = (await signedIn.json()) as { token: string };
+
+  assert.equal((await request('/catalogue/categories', 'POST', { name: 'tea' }, token)).status, 201);
+  assert.equal(
+    (await request('/catalogue/products', 'POST', {
+      name: 'mint tea',
+      unitPrice: 1.5,
+      unitLabel: 'cup',
+      category: 'tea',
+    }, token)).status,
+    201,
+  );
+
+  assert.equal(
+    (await request('/stock/opening-count', 'POST', { product: 'mint tea', location: 'debou', quantity: 40 }, token)).status,
+    201,
+  );
+  assert.equal(
+    (await request('/stock/opening-count', 'POST', { product: 'mint tea', location: 'comptoir', quantity: 8 }, token)).status,
+    201,
+  );
+  // A later change to an already-set count is rejected.
+  assert.equal(
+    (await request('/stock/opening-count', 'POST', { product: 'mint tea', location: 'debou', quantity: 99 }, token)).status,
+    400,
+  );
+
+  const stock = (await (await request('/stock', 'GET', {}, token)).json()) as {
+    openingCounts: { product: string; location: string; quantity: number }[];
+    stockMovements: { kind: string }[];
+  };
+  assert.deepEqual(stock.openingCounts, [
+    { product: 'mint tea', location: 'debou', quantity: 40 },
+    { product: 'mint tea', location: 'comptoir', quantity: 8 },
+  ]);
+  assert.equal(stock.stockMovements.length, 2);
+  assert.ok(stock.stockMovements.every((movement: { kind: string }) => movement.kind === 'opening'));
+
+  assert.equal((await request('/stock', 'GET', {})).status, 401);
+  assert.equal((await request('/stock', 'GET', {}, 'not-a-token')).status, 401);
+  assert.equal(
+    (await request('/stock/opening-count', 'POST', { product: 'mint tea', location: 'debou', quantity: 1 })).status,
+    401,
+  );
+
+  const workerCredential = { username: 'worker-opening', password: 'worker-password' };
+  assert.equal((await request('/auth/worker-credentials', 'POST', workerCredential, token)).status, 201);
+  const workerSignedIn = await request('/auth/sign-in', 'POST', workerCredential);
+  const { token: workerToken } = (await workerSignedIn.json()) as { token: string };
+  assert.equal((await request('/stock', 'GET', {}, workerToken)).status, 403);
+  assert.equal(
+    (await request('/stock/opening-count', 'POST', { product: 'mint tea', location: 'debou', quantity: 1 }, workerToken)).status,
+    403,
+  );
+});
+
+test('Offline SaleEntries sync append-only: Shift gating, price snapshot, Comptoir deduction and dashboard quantity', async () => {
+  const signedIn = await request('/auth/sign-in', 'POST', {
+    username: env.OWNER_USERNAME,
+    password: env.OWNER_PASSWORD,
+  });
+  const { token } = (await signedIn.json()) as { token: string };
+
+  assert.equal((await request('/catalogue/categories', 'POST', { name: 'sync-coffee' }, token)).status, 201);
+  assert.equal(
+    (await request('/catalogue/products', 'POST', {
+      name: 'latte',
+      unitPrice: 4,
+      unitLabel: 'cup',
+      category: 'sync-coffee',
+    }, token)).status,
+    201,
+  );
+  assert.equal((await request('/stock/opening-count', 'POST', { product: 'latte', location: 'debou', quantity: 20 }, token)).status, 201);
+  assert.equal((await request('/stock/opening-count', 'POST', { product: 'latte', location: 'comptoir', quantity: 5 }, token)).status, 201);
+
+  const credential = { username: 'worker-sync', password: 'worker-password' };
+  assert.equal((await request('/auth/worker-credentials', 'POST', credential, token)).status, 201);
+  const workerSignIn = await request('/auth/sign-in', 'POST', credential);
+  const { token: workerToken } = (await workerSignIn.json()) as { token: string };
+
+  // Owner cannot create a SaleEntry; unauthenticated reads are blocked.
+  assert.equal((await request('/sale-entries/sync', 'POST', { entries: [] }, token)).status, 403);
+  assert.equal((await request('/sale-entries', 'GET', {})).status, 401);
+  assert.equal((await request('/sale-entries', 'GET', {}, workerToken)).status, 403);
+
+  const entry = (id: string, recordedAt: string) => ({
+    id,
+    idempotencyKey: `sync-key-${id}`,
+    product: 'latte',
+    worker: 'worker-sync',
+    shift: 'morning',
+    recordedAt,
+  });
+  const batch = [entry('h1', '2026-11-28T08:00:00Z'), entry('h2', '2026-11-28T09:00:00Z')];
+
+  const synced = await request('/sale-entries/sync', 'POST', { entries: batch }, workerToken);
+  assert.equal(synced.status, 200);
+  assert.deepEqual(await synced.json(), { recorded: 2 });
+
+  // Replaying the same batch, with the same client IDs and keys, appends nothing.
+  assert.deepEqual(await (await request('/sale-entries/sync', 'POST', { entries: batch }, workerToken)).json(), { recorded: 0 });
+
+  // A tap outside the assigned Shift (14:00 Tunisia) is rejected and does not deduct stock.
+  const outside = await request('/sale-entries/sync', 'POST', { entries: [entry('h3', '2026-11-28T13:00:00Z')] }, workerToken);
+  assert.equal(outside.status, 400);
+
+  // A later price change does not alter earlier snapshots.
+  assert.equal((await request('/catalogue/products/price', 'POST', { name: 'latte', unitPrice: 9 }, token)).status, 201);
+  assert.deepEqual(await (await request('/sale-entries/sync', 'POST', { entries: [entry('h4', '2026-11-28T10:00:00Z')] }, workerToken)).json(), { recorded: 1 });
+
+  const sales = (await (await request('/sale-entries', 'GET', {}, token)).json()) as {
+    entries: { product: string; unitPriceSnapshot: number; quantity: number }[];
+    totalQuantity: number;
+  };
+  const lattes = sales.entries.filter((item) => item.product === 'latte');
+  assert.equal(lattes.length, 3);
+  assert.equal(sales.totalQuantity >= 3, true);
+  assert.deepEqual(lattes.map((item) => item.unitPriceSnapshot).sort(), [4, 4, 9]);
+  assert.ok(lattes.every((item) => item.quantity === 1));
+
+  const stock = (await (await request('/stock', 'GET', {}, token)).json()) as {
+    stockMovements: { product: string; location: string; quantity: number; kind: string }[];
+  };
+  const deductions = stock.stockMovements.filter((movement) => movement.product === 'latte' && movement.kind === 'sale');
+  assert.equal(deductions.length, 3);
+  assert.ok(deductions.every((movement) => movement.location === 'comptoir' && movement.quantity === -1));
+
+  // A Worker sees Product quantities only: no Unit Price or money figures.
+  const workerProducts = (await (await request('/worker/products', 'GET', {}, workerToken)).json()) as {
+    products: { name: string; quantity: number; unitPrice?: number }[];
+  };
+  const shown = workerProducts.products.find((product) => product.name === 'latte');
+  assert.equal(shown?.quantity, 3);
+  assert.equal(shown?.unitPrice, undefined);
+  assert.equal((await request('/worker/products', 'GET', {}, token)).status, 403);
+});
+
+test('A Worker undoes their own last SaleEntry over HTTP; identity comes from the token and the reversal is recorded', async () => {
+  const signedIn = await request('/auth/sign-in', 'POST', {
+    username: env.OWNER_USERNAME,
+    password: env.OWNER_PASSWORD,
+  });
+  const { token } = (await signedIn.json()) as { token: string };
+
+  assert.equal((await request('/catalogue/categories', 'POST', { name: 'undo-coffee' }, token)).status, 201);
+  assert.equal(
+    (await request('/catalogue/products', 'POST', {
+      name: 'cortado',
+      unitPrice: 3,
+      unitLabel: 'cup',
+      category: 'undo-coffee',
+    }, token)).status,
+    201,
+  );
+
+  const credential = { username: 'worker-undo', password: 'worker-password' };
+  const other = { username: 'worker-other', password: 'worker-password' };
+  assert.equal((await request('/auth/worker-credentials', 'POST', credential, token)).status, 201);
+  assert.equal((await request('/auth/worker-credentials', 'POST', other, token)).status, 201);
+  const { token: workerToken } = (await (await request('/auth/sign-in', 'POST', credential)).json()) as { token: string };
+  const { token: otherToken } = (await (await request('/auth/sign-in', 'POST', other)).json()) as { token: string };
+  const workerId = (issued: string): string =>
+    (JSON.parse(Buffer.from(issued.slice(0, issued.indexOf('.')), 'base64url').toString('utf8')) as { sub: string }).sub;
+
+  const mine = {
+    id: 'u1',
+    idempotencyKey: 'undo-key-u1',
+    product: 'cortado',
+    worker: workerId(workerToken),
+    shift: 'morning',
+    recordedAt: '2026-11-28T08:00:00Z',
+  };
+  assert.equal((await request('/sale-entries/sync', 'POST', { entries: [mine] }, workerToken)).status, 200);
+
+  const undoBody = { id: 'undo-1', targetId: 'u1', undoneAt: '2026-11-28T08:01:00Z' };
+  const foreign = await request('/sale-entries/undo', 'POST', undoBody, otherToken);
+  assert.equal(foreign.status, 400);
+  assert.match(await foreign.text(), /Not your SaleEntry/);
+  assert.equal((await request('/sale-entries/undo', 'POST', undoBody, token)).status, 403);
+
+  const done = await request('/sale-entries/undo', 'POST', undoBody, workerToken);
+  assert.equal(done.status, 200);
+  assert.deepEqual(await done.json(), {
+    undo: {
+      id: 'undo-1',
+      targetId: 'u1',
+      worker: workerId(workerToken),
+      product: 'cortado',
+      quantity: -1,
+      unitPriceSnapshot: 3,
+      undoneAt: '2026-11-28T08:01:00Z',
+    },
+  });
+  assert.equal((await request('/sale-entries/undo', 'POST', undoBody, workerToken)).status, 400);
+
+  const sales = (await (await request('/sale-entries', 'GET', {}, token)).json()) as {
+    entries: { id: string }[];
+    undos: { targetId: string }[];
+    totalQuantity: number;
+  };
+  assert.equal(sales.entries.some((entry) => entry.id === 'u1'), true); // original stays visible
+  assert.deepEqual(sales.undos.map((undo) => undo.targetId), ['u1']);
+
+  const workerProducts = (await (await request('/worker/products', 'GET', {}, workerToken)).json()) as {
+    products: { name: string; quantity: number }[];
+  };
+  assert.equal(workerProducts.products.find((product) => product.name === 'cortado')?.quantity, 0);
+
+  const stock = (await (await request('/stock', 'GET', {}, token)).json()) as {
+    stockMovements: { product: string; location: string; quantity: number; kind: string }[];
+  };
+  const reversals = stock.stockMovements.filter((movement) => movement.product === 'cortado' && movement.kind === 'undo');
+  assert.equal(reversals.length, 1);
+  assert.deepEqual(
+    { location: reversals[0].location, quantity: reversals[0].quantity },
+    { location: 'comptoir', quantity: 1 },
+  );
+});
+
+test('Owner reads per-Shift and Combined Totals derived from synced SaleEntries and Undos', async () => {
+  const signedIn = await request('/auth/sign-in', 'POST', {
+    username: env.OWNER_USERNAME,
+    password: env.OWNER_PASSWORD,
+  });
+  const { token } = (await signedIn.json()) as { token: string };
+  const date = '2026-12-01'; // unique date: the shared D1 stub holds entries from earlier tests
+
+  assert.equal((await request('/catalogue/categories', 'POST', { name: 'totals-coffee' }, token)).status, 201);
+  assert.equal((await request('/catalogue/products', 'POST', {
+    name: 'flat white', unitPrice: 3, unitLabel: 'cup', category: 'totals-coffee',
+  }, token)).status, 201);
+
+  const credential = { username: 'worker-totals', password: 'worker-password' };
+  assert.equal((await request('/auth/worker-credentials', 'POST', credential, token)).status, 201);
+  const { token: workerToken } = (await (await request('/auth/sign-in', 'POST', credential)).json()) as { token: string };
+  const workerId = (issued: string): string =>
+    (JSON.parse(Buffer.from(issued.slice(0, issued.indexOf('.')), 'base64url').toString('utf8')) as { sub: string }).sub;
+
+  const entry = (id: string, shift: string, recordedAt: string) => ({
+    id,
+    idempotencyKey: `totals-key-${id}`,
+    product: 'flat white',
+    worker: workerId(workerToken),
+    shift,
+    recordedAt,
+  });
+  const batch = [
+    entry('tm', 'morning', `${date}T08:00:00Z`), // 09:00 Tunisia
+    entry('ta', 'afternoon', `${date}T13:00:00Z`), // 14:00 Tunisia
+  ];
+  assert.equal((await request('/sale-entries/sync', 'POST', { entries: batch }, workerToken)).status, 200);
+
+  const undo = await request('/sale-entries/undo', 'POST', {
+    id: 'totals-undo', targetId: 'ta', undoneAt: `${date}T13:01:00Z`,
+  }, workerToken);
+  assert.equal(undo.status, 200);
+
+  assert.equal((await request(`/totals?date=${date}`, 'GET', {})).status, 401);
+  assert.equal((await request(`/totals?date=${date}`, 'GET', {}, workerToken)).status, 403);
+  assert.equal((await request('/totals', 'GET', {}, token)).status, 400);
+
+  const totals = await request(`/totals?date=${date}`, 'GET', {}, token);
+  assert.equal(totals.status, 200);
+  assert.deepEqual(await totals.json(), {
+    date,
+    morning: { quantity: 1, money: 3 },
+    afternoon: { quantity: 0, money: 0 },
+    combined: { quantity: 1, money: 3 },
+  });
+
+  const otherDate = (await (await request('/totals?date=2026-12-02', 'GET', {}, token)).json()) as {
+    combined: { quantity: number; money: number };
+  };
+  assert.deepEqual(otherDate.combined, { quantity: 0, money: 0 });
+});
+
+test('Owner records a Transfer over HTTP; Workers and unauthenticated callers are blocked', async () => {
+  const signedIn = await request('/auth/sign-in', 'POST', {
+    username: env.OWNER_USERNAME,
+    password: env.OWNER_PASSWORD,
+  });
+  const { token } = (await signedIn.json()) as { token: string };
+
+  assert.equal((await request('/catalogue/categories', 'POST', { name: 'transfer-coffee' }, token)).status, 201);
+  assert.equal(
+    (await request('/catalogue/products', 'POST', {
+      name: 'americano',
+      unitPrice: 2,
+      unitLabel: 'cup',
+      category: 'transfer-coffee',
+    }, token)).status,
+    201,
+  );
+  assert.equal(
+    (await request('/stock/opening-count', 'POST', { product: 'americano', location: 'debou', quantity: 10 }, token)).status,
+    201,
+  );
+  assert.equal(
+    (await request('/stock/opening-count', 'POST', { product: 'americano', location: 'comptoir', quantity: 1 }, token)).status,
+    201,
+  );
+
+  const credential = { username: 'worker-transfer', password: 'worker-password' };
+  assert.equal((await request('/auth/worker-credentials', 'POST', credential, token)).status, 201);
+  const { token: workerToken } = (await (await request('/auth/sign-in', 'POST', credential)).json()) as { token: string };
+
+  assert.equal((await request('/stock/transfer', 'POST', { product: 'americano', quantity: 3 })).status, 401);
+  assert.equal((await request('/stock/transfer', 'POST', { product: 'americano', quantity: 3 }, workerToken)).status, 403);
+  assert.equal((await request('/stock/transfer', 'POST', { product: 'americano', quantity: 0 }, token)).status, 400);
+  assert.equal((await request('/stock/transfer', 'POST', { product: 'missing', quantity: 3 }, token)).status, 400);
+  assert.equal((await request('/stock/transfer', 'POST', { product: 'americano', quantity: 3 }, token)).status, 201);
+
+  const stock = (await (await request('/stock', 'GET', {}, token)).json()) as {
+    stockMovements: { product: string; location: string; quantity: number; kind: string }[];
+  };
+  const transfers = stock.stockMovements.filter((movement) => movement.kind === 'transfer');
+  assert.deepEqual(
+    transfers.map(({ location, quantity }) => ({ location, quantity })),
+    [
+      { location: 'debou', quantity: -3 },
+      { location: 'comptoir', quantity: 3 },
+    ],
+  );
+});

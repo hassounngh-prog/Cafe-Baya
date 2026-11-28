@@ -1,5 +1,20 @@
 {
+  "name": "coffe-operations-core",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "typecheck": "tsc --noEmit",
+    "typecheck:dashboard": "npm --prefix dashboard run typecheck",
+    "build:dashboard": "npm --prefix dashboard run build",
+    "check:dashboard": "npm run build:dashboard && node dashboard/verify-build.mjs"
+  },
   "devDependencies": {
+    "@types/node": "^26.0.0",
+    "typescript": "^5.9.0",
     "wrangler": "^4.169.0"
+  },
+  "dependencies": {
+    "@noble/hashes": "^1.8.0"
   }
 }

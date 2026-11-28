@@ -1,0 +1,293 @@
+import {
+  AuthenticationError,
+  createAuth,
+  seedOwnerCredential,
+  type AuthCore,
+  type AuthDeps,
+} from '../core/auth.ts';
+import { createD1CredentialStore, type D1CredentialDatabase } from '../core/credentials.ts';
+import { createInMemoryCore } from '../core/in-memory.ts';
+import { createD1SaleStore, type D1SaleDatabase } from '../core/sales.ts';
+import { createD1StockStore, type D1StockDatabase } from '../core/stock.ts';
+import { buildDayTotals } from '../core/totals.ts';
+import {
+  buildSaleEntry,
+  buildUndo,
+  RoleViolationError,
+  type Location,
+  type OwnerCore,
+  type Product,
+  type SaleEntryInput,
+  type UndoInput,
+} from '../core/seam.ts';
+
+interface Env {
+  ASSETS: { fetch(request: Request): Promise<Response> };
+  DB: D1CredentialDatabase & D1StockDatabase & D1SaleDatabase;
+  OWNER_USERNAME: string;
+  OWNER_PASSWORD: string;
+  TOKEN_SECRET: string;
+}
+
+// The role-scoped seam stays live inside the Worker for the health probe and the catalogue.
+// shortcut: catalogue state is in-memory and per-isolate; move it to D1 when catalogue persistence ships.
+const core = createInMemoryCore('owner');
+
+let authPromise: Promise<AuthCore> | undefined;
+function authFor(env: Env): Promise<AuthCore> {
+  authPromise ??= (async () => {
+    const deps: AuthDeps = { store: createD1CredentialStore(env.DB), secret: env.TOKEN_SECRET };
+    await seedOwnerCredential(deps, {
+      username: env.OWNER_USERNAME,
+      password: env.OWNER_PASSWORD,
+    });
+    return createAuth(deps);
+  })();
+  return authPromise;
+}
+
+function bearerToken(request: Request): string {
+  const header = request.headers.get('Authorization') ?? '';
+  return header.startsWith('Bearer ') ? header.slice(7) : '';
+}
+
+async function isOwner(request: Request, env: Env): Promise<boolean> {
+  const caller = await (await authFor(env)).coreFor(bearerToken(request));
+  return caller.role === 'owner';
+}
+
+async function catalogueWrite(request: Request, env: Env, write: (owner: OwnerCore) => void): Promise<Response> {
+  try {
+    if (!(await isOwner(request, env))) return new Response('Forbidden', { status: 403 });
+    write(core.asOwner());
+    return new Response(null, { status: 201 });
+  } catch (error) {
+    if (error instanceof AuthenticationError) return new Response('Unauthorized', { status: 401 });
+    if (error instanceof Error) return new Response(error.message, { status: 400 });
+    throw error;
+  }
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    if (path === '/health') {
+      return Response.json({ status: 'ok', role: core.role });
+    }
+
+    if (path === '/auth/sign-in' && request.method === 'POST') {
+      const input = (await request.json()) as { username: string; password: string };
+      try {
+        return Response.json({ token: await (await authFor(env)).signIn(input) });
+      } catch (error) {
+        if (error instanceof AuthenticationError) return new Response('Invalid credentials', { status: 401 });
+        throw error;
+      }
+    }
+
+    if (path === '/auth/worker-credentials' && request.method === 'POST') {
+      const header = request.headers.get('Authorization') ?? '';
+      const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+      const input = (await request.json()) as { username: string; password: string };
+      try {
+        await (await authFor(env)).createWorkerCredential(token, input);
+        return new Response(null, { status: 201 });
+      } catch (error) {
+        if (error instanceof AuthenticationError) return new Response('Unauthorized', { status: 401 });
+        if (error instanceof RoleViolationError) return new Response('Forbidden', { status: 403 });
+        throw error;
+      }
+    }
+
+    if (path === '/catalogue' && request.method === 'GET') {
+      try {
+        if (!(await isOwner(request, env))) return new Response('Forbidden', { status: 403 });
+        return Response.json(core.asOwner().catalogue());
+      } catch (error) {
+        if (error instanceof AuthenticationError) return new Response('Unauthorized', { status: 401 });
+        throw error;
+      }
+    }
+
+    if (path === '/catalogue/categories' && request.method === 'POST') {
+      const { name } = (await request.json()) as { name: string };
+      return catalogueWrite(request, env, (owner) => owner.createCategory(name));
+    }
+
+    if (path === '/catalogue/products' && request.method === 'POST') {
+      const input = (await request.json()) as Product;
+      return catalogueWrite(request, env, (owner) => owner.createProduct(input));
+    }
+
+    if (path === '/catalogue/products/rename' && request.method === 'POST') {
+      const { currentName, newName } = (await request.json()) as { currentName: string; newName: string };
+      return catalogueWrite(request, env, (owner) => owner.renameProduct(currentName, newName));
+    }
+
+    if (path === '/catalogue/products/price' && request.method === 'POST') {
+      const { name, unitPrice } = (await request.json()) as { name: string; unitPrice: number };
+      return catalogueWrite(request, env, (owner) => owner.changeUnitPrice(name, unitPrice));
+    }
+
+    // Opening stock lives in D1, not in the per-isolate catalogue core.
+    if (path === '/stock' && request.method === 'GET') {
+      try {
+        if (!(await isOwner(request, env))) return new Response('Forbidden', { status: 403 });
+        const store = createD1StockStore(env.DB);
+        return Response.json({
+          openingCounts: await store.openingCounts(),
+          stockMovements: await store.stockMovements(),
+        });
+      } catch (error) {
+        if (error instanceof AuthenticationError) return new Response('Unauthorized', { status: 401 });
+        throw error;
+      }
+    }
+
+    if (path === '/stock/opening-count' && request.method === 'POST') {
+      const { product, location, quantity } = (await request.json()) as {
+        product: string;
+        location: Location;
+        quantity: number;
+      };
+      try {
+        if (!(await isOwner(request, env))) return new Response('Forbidden', { status: 403 });
+        if (!core.asOwner().catalogue().products.some((item) => item.name === product)) {
+          return new Response('Unknown product', { status: 400 });
+        }
+        await createD1StockStore(env.DB).setOpeningCount(product, location, quantity);
+        return new Response(null, { status: 201 });
+      } catch (error) {
+        if (error instanceof AuthenticationError) return new Response('Unauthorized', { status: 401 });
+        if (error instanceof Error) return new Response(error.message, { status: 400 });
+        throw error;
+      }
+    }
+
+    // Owner records a Transfer from Debou to Comptoir; no automatic low-stock trigger exists.
+    if (path === '/stock/transfer' && request.method === 'POST') {
+      const { product, quantity } = (await request.json()) as { product: string; quantity: number };
+      try {
+        if (!(await isOwner(request, env))) return new Response('Forbidden', { status: 403 });
+        if (!core.asOwner().catalogue().products.some((item) => item.name === product)) {
+          return new Response('Unknown product', { status: 400 });
+        }
+        await createD1StockStore(env.DB).transfer(product, quantity);
+        return new Response(null, { status: 201 });
+      } catch (error) {
+        if (error instanceof AuthenticationError) return new Response('Unauthorized', { status: 401 });
+        if (error instanceof Error) return new Response(error.message, { status: 400 });
+        throw error;
+      }
+    }
+
+    // Synced taps land in D1: validate Shift, snapshot Unit Price, append once, deduct Comptoir.
+    if (path === '/sale-entries/sync' && request.method === 'POST') {
+      try {
+        const caller = await (await authFor(env)).coreFor(bearerToken(request));
+        if (caller.role !== 'worker') return new Response('Forbidden', { status: 403 });
+        const { entries } = (await request.json()) as { entries: SaleEntryInput[] };
+        if (!Array.isArray(entries)) return new Response('SaleEntry batch required', { status: 400 });
+        const products = core.asOwner().catalogue().products;
+        const store = createD1SaleStore(env.DB);
+        let recorded = 0;
+        for (const input of entries) {
+          const product = products.find((item) => item.name === input?.product);
+          if (!product) return new Response('Unknown product', { status: 400 });
+          const entry = buildSaleEntry(input, product.unitPrice);
+          if (!(await store.append(entry))) continue; // replayed idempotency key: no second entry
+          await env.DB
+            .prepare('INSERT INTO stock_movements (id, product, location, quantity, kind) VALUES (?, ?, ?, ?, ?)')
+            .bind(crypto.randomUUID(), entry.product, 'comptoir', -1, 'sale')
+            .run();
+          recorded += 1;
+        }
+        return Response.json({ recorded });
+      } catch (error) {
+        if (error instanceof AuthenticationError) return new Response('Unauthorized', { status: 401 });
+        if (error instanceof Error) return new Response(error.message, { status: 400 });
+        throw error;
+      }
+    }
+
+    // A Worker undoes their own last SaleEntry: identity is taken from the token, never the body.
+    if (path === '/sale-entries/undo' && request.method === 'POST') {
+      try {
+        const auth = await authFor(env);
+        const { id: worker, role } = await auth.identityFor(bearerToken(request));
+        if (role !== 'worker') return new Response('Forbidden', { status: 403 });
+        const { id, targetId, undoneAt } = (await request.json()) as Partial<UndoInput>;
+        const store = createD1SaleStore(env.DB);
+        const [entries, undos] = await Promise.all([store.entries(), store.undos()]);
+        const undo = buildUndo(entries, new Set(undos.map((item) => item.targetId)), {
+          id: id ?? '',
+          worker,
+          undoneAt: undoneAt ?? '',
+          ...(targetId ? { targetId } : {}),
+        });
+        if (!(await store.appendUndo(undo))) return new Response('SaleEntry already undone', { status: 400 });
+        await env.DB
+          .prepare('INSERT INTO stock_movements (id, product, location, quantity, kind) VALUES (?, ?, ?, ?, ?)')
+          .bind(crypto.randomUUID(), undo.product, 'comptoir', 1, 'undo')
+          .run();
+        return Response.json({ undo });
+      } catch (error) {
+        if (error instanceof AuthenticationError) return new Response('Unauthorized', { status: 401 });
+        if (error instanceof Error) return new Response(error.message, { status: 400 });
+        throw error;
+      }
+    }
+
+    // Owner reads the central SaleEntry log; dashboard shows the recorded quantity.
+    if (path === '/sale-entries' && request.method === 'GET') {
+      try {
+        if (!(await isOwner(request, env))) return new Response('Forbidden', { status: 403 });
+        const store = createD1SaleStore(env.DB);
+        const [entries, undos] = await Promise.all([store.entries(), store.undos()]);
+        const totalQuantity =
+          entries.reduce((sum, entry) => sum + entry.quantity, 0) +
+          undos.reduce((sum, undo) => sum + undo.quantity, 0);
+        return Response.json({ entries, undos, totalQuantity });
+      } catch (error) {
+        if (error instanceof AuthenticationError) return new Response('Unauthorized', { status: 401 });
+        throw error;
+      }
+    }
+
+    // Per-Shift and Combined Totals are derived from recorded SaleEntries and Undos, never guessed.
+    if (path === '/totals' && request.method === 'GET') {
+      try {
+        if (!(await isOwner(request, env))) return new Response('Forbidden', { status: 403 });
+        const date = url.searchParams.get('date') ?? '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return new Response('date required (YYYY-MM-DD)', { status: 400 });
+        const store = createD1SaleStore(env.DB);
+        const [entries, undos] = await Promise.all([store.entries(), store.undos()]);
+        return Response.json(buildDayTotals(entries, undos, date));
+      } catch (error) {
+        if (error instanceof AuthenticationError) return new Response('Unauthorized', { status: 401 });
+        throw error;
+      }
+    }
+
+    // A Worker sees Product quantities only: no Unit Price or money figures.
+    if (path === '/worker/products' && request.method === 'GET') {
+      try {
+        const caller = await (await authFor(env)).coreFor(bearerToken(request));
+        if (caller.role !== 'worker') return new Response('Forbidden', { status: 403 });
+        const quantities = await createD1SaleStore(env.DB).quantitiesByProduct();
+        const byProduct = new Map(quantities.map((item) => [item.product, item.quantity]));
+        const products = core
+          .asOwner()
+          .catalogue()
+          .products.map(({ name, unitLabel }) => ({ name, unitLabel, quantity: byProduct.get(name) ?? 0 }));
+        return Response.json({ products });
+      } catch (error) {
+        if (error instanceof AuthenticationError) return new Response('Unauthorized', { status: 401 });
+        throw error;
+      }
+    }
+
+    return env.ASSETS.fetch(request);
+  },
+};
