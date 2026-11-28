@@ -62,7 +62,7 @@ Colour roles are semantic. Never choose a colour by its appearance alone; choose
 | `--color-info` | `#0074e2` | `#6d9cfe` | Informational notice |
 | `--color-skeleton` | `#d4d4d4` | `#525252` | First-load skeleton blocks |
 
-Light values for canvas, ink, stone, clay, gold-soft, hairline, silver, ash and mute are from the Oura analysis. Dark values and all status colours are the installed Astryx neutral theme values. Do not replace them with ad-hoc hex values.
+Light values for canvas, ink, stone, clay, gold-soft, hairline, silver, ash and mute are from the Oura analysis. Dark values are warm complements chosen for this system; status colours (success, warning, error, info) and the skeleton value come from the installed Astryx neutral theme. Do not replace them with ad-hoc hex values.
 
 ### 3.2 Supporting earth accents
 
