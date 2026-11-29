@@ -4,6 +4,7 @@ import { Card } from '@astryxdesign/core/Card';
 import { Heading } from '@astryxdesign/core/Heading';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { useToast } from '@astryxdesign/core/Toast';
+import { VStack } from '@astryxdesign/core/VStack';
 import { useLocation, useNavigate } from 'react-router';
 import { api, getToken } from '../api.ts';
 import { FieldError, toMessage, type ActionPhase } from '../ui.tsx';
@@ -45,11 +46,13 @@ export function LoginPage() {
   return (
     <Card maxWidth={440}>
       <form onSubmit={(event) => void signIn(event)}>
-        <Heading level={1}>Owner sign-in</Heading>
-        <TextInput label="Owner username" value={username} onChange={setUsername} isRequired />
-        <FieldError message={error} />
-        <TextInput label="Password" type="password" value={password} onChange={setPassword} isRequired />
-        <Button type="submit" label="Sign in" variant="primary" isLoading={phase === 'loading'} />
+        <VStack gap={2}>
+          <Heading level={1}>Owner sign-in</Heading>
+          <TextInput label="Owner username" value={username} onChange={setUsername} isRequired width="100%" />
+          <FieldError message={error} />
+          <TextInput label="Password" type="password" value={password} onChange={setPassword} isRequired width="100%" />
+          <Button type="submit" label="Sign in" variant="primary" isLoading={phase === 'loading'} width="100%" />
+        </VStack>
       </form>
     </Card>
   );

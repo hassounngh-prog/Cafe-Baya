@@ -103,7 +103,7 @@ export function HistoryPage() {
       {busy && <BusyNote>Refreshing history…</BusyNote>}
       <label>
         <Text>Kind</Text>
-        <select value={kind} onChange={(event) => setKind(event.target.value)}>
+        <select style={{ width: '100%' }} value={kind} onChange={(event) => setKind(event.target.value)}>
           <option value="all">All kinds</option>
           <option value="opening">Opening count</option>
           <option value="sale">Sale deduction</option>
@@ -116,6 +116,7 @@ export function HistoryPage() {
           <EmptyState title="No movements of this kind" description="Choose another kind to see recorded activity." />
         ) : (
           <Table
+            aria-label="History"
             data={rows}
             idKey="key"
             columns={[
