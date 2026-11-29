@@ -9,7 +9,7 @@ export function NotFoundPage() {
     <Card maxWidth={480}>
       <VStack gap={3}>
         <Heading level={1}>Page not found</Heading>
-        <Text>There is no Owner page at this address. The dashboard has not changed your data.</Text>
+        <Text wordBreak="break-word">There is no Owner page at this address. The dashboard has not changed your data.</Text>
         <Button label="Back to Overview" href="/" variant="primary" />
       </VStack>
     </Card>
