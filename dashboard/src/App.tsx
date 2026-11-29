@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ComponentType } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { AppShell } from '@astryxdesign/core/AppShell';
+import { Center } from '@astryxdesign/core/Center';
 import { BreadcrumbItem, Breadcrumbs } from '@astryxdesign/core/Breadcrumbs';
 import { Heading } from '@astryxdesign/core/Heading';
 import { MobileNav } from '@astryxdesign/core/MobileNav';
@@ -76,15 +77,18 @@ function Shell() {
       }
       mobileNav={<MobileNav header="Owner">{items}<Button label="Sign out" onClick={signOut} width="100%" /></MobileNav>}
     >
-      <VStack gap={4}>
-        <Breadcrumbs>
-          <BreadcrumbItem href="/" as={NavLink}>Overview</BreadcrumbItem>
-          {current !== 'Overview' && <BreadcrumbItem isCurrent>{current}</BreadcrumbItem>}
-        </Breadcrumbs>
-        <Suspense fallback={<PageSkeleton path={location.pathname} />}>
-          <Outlet />
-        </Suspense>
-      </VStack>
+      {/* DESIGN 6.1: fluid column capped at --breakpoint-xl (1280px), centred. */}
+      <Center axis="horizontal" width="100%">
+        <VStack gap={4} width="100%" maxWidth={1280}>
+          <Breadcrumbs>
+            <BreadcrumbItem href="/" as={NavLink}>Overview</BreadcrumbItem>
+            {current !== 'Overview' && <BreadcrumbItem isCurrent>{current}</BreadcrumbItem>}
+          </Breadcrumbs>
+          <Suspense fallback={<PageSkeleton path={location.pathname} />}>
+            <Outlet />
+          </Suspense>
+        </VStack>
+      </Center>
     </AppShell>
   );
 }
