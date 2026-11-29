@@ -9,6 +9,37 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { api, type DayTotals, type SalesData, type Totals } from '../api.ts';
 import { BusyNote, LoadError, useResource } from '../ui.tsx';
 
+// Token-derived fluid column: caps content without fixing a viewport width.
+const pageStyle = {
+  width: '100%',
+  maxWidth: 'var(--breakpoint-xl, 80rem)',
+  minWidth: 0,
+  marginInline: 'auto',
+} as const;
+const wrapStyle = { minWidth: 0, overflowWrap: 'anywhere' } as const;
+const labelStyle = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--spacing-1)',
+  width: '100%',
+  minWidth: 0,
+} as const;
+// Native controls are unstyled by the Astryx reset; tokens restore the field look.
+const controlStyle = {
+  width: '100%',
+  minWidth: 0,
+  minHeight: '2.75rem',
+  padding: 'var(--spacing-2)',
+  borderWidth: 'var(--border-width)',
+  borderStyle: 'solid',
+  borderColor: 'var(--color-border-emphasized)',
+  borderRadius: 'var(--radius-element)',
+  backgroundColor: 'var(--color-background-surface)',
+  color: 'var(--color-text-primary)',
+  fontFamily: 'var(--font-family-body)',
+  fontSize: 'var(--text-body-size)',
+} as const;
+
 function tunisiaToday(): string {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Africa/Tunis', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -26,10 +57,10 @@ const totalText = (totals: Totals): string =>
 
 function TotalsCard({ title, totals }: { title: string; totals: Totals }) {
   return (
-    <Card>
+    <Card style={{ minWidth: 0 }}>
       <VStack gap={1}>
-        <Text weight="semibold">{title}</Text>
-        <Text>{totalText(totals)}</Text>
+        <Text style={wrapStyle} weight="semibold">{title}</Text>
+        <Text style={wrapStyle}>{totalText(totals)}</Text>
       </VStack>
     </Card>
   );
@@ -46,7 +77,7 @@ export function OverviewPage() {
   if (phase === 'error') return <LoadError message={error} onRetry={() => void reload()} />;
   if (phase === 'loading' || phase === 'idle') {
     return (
-      <VStack gap={3}>
+      <VStack gap={3} style={pageStyle}>
         <Skeleton width={200} height={28} />
         <Skeleton width="100%" height={80} />
         <Skeleton width="100%" height={80} />
@@ -72,12 +103,12 @@ export function OverviewPage() {
   for (const undo of undos) quantities.set(undo.product, (quantities.get(undo.product) ?? 0) + undo.quantity);
 
   return (
-    <VStack gap={4}>
+    <VStack gap={4} style={pageStyle}>
       <Heading level={1}>Overview</Heading>
       {busy && <BusyNote>Refreshing figures…</BusyNote>}
-      <label>
-        <Text>Date (Tunisia)</Text>
-        <input type="date" value={date} onChange={(event) => setDate(event.target.value)} required />
+      <label style={labelStyle}>
+        <Text style={wrapStyle}>Date (Tunisia)</Text>
+        <input type="date" value={date} onChange={(event) => setDate(event.target.value)} required style={controlStyle} />
       </label>
       <Heading level={2}>Shift totals</Heading>
       <TotalsCard title="Morning Shift, 06:00–14:00" totals={data.totals.morning} />
@@ -85,9 +116,9 @@ export function OverviewPage() {
       <Heading level={2}>Combined Total</Heading>
       <TotalsCard title={`Combined Total for ${data.totals.date}`} totals={data.totals.combined} />
       <Heading level={2}>Recorded sales</Heading>
-      <Text>Total quantity: {totalQuantity} · Total money: {money}</Text>
+      <Text style={wrapStyle}>Total quantity: {totalQuantity} · Total money: {money}</Text>
       {[...quantities].map(([product, quantity]) => (
-        <Text key={product}>{product} — {quantity}</Text>
+        <Text key={product} style={wrapStyle}>{product} — {quantity}</Text>
       ))}
     </VStack>
   );
