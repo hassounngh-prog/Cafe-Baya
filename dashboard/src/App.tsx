@@ -3,7 +3,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { AppShell } from '@astryxdesign/core/AppShell';
 import { Center } from '@astryxdesign/core/Center';
 import { BreadcrumbItem, Breadcrumbs } from '@astryxdesign/core/Breadcrumbs';
-import { Heading } from '@astryxdesign/core/Heading';
+import { TopNav } from '@astryxdesign/core/TopNav';
 import { MobileNav } from '@astryxdesign/core/MobileNav';
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav';
 import { useToast } from '@astryxdesign/core/Toast';
@@ -66,7 +66,7 @@ function Shell() {
   return (
     <AppShell
       contentPadding={4}
-      topNav={<Heading level={2}>Café Operations — Owner</Heading>}
+      topNav={<TopNav label="Café Operations navigation" heading="Café Operations — Owner" />}
       sideNav={
         <SideNav
           header={<SideNavHeading heading="Owner" subheading="Café Operations" />}
