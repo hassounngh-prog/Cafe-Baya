@@ -10,6 +10,43 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { api, type Catalogue, type Product } from '../api.ts';
 import { BusyNote, FieldError, LoadError, useAction, useResource } from '../ui.tsx';
 
+// Token-derived fluid column: caps content without fixing a viewport width.
+const pageStyle = {
+  width: '100%',
+  maxWidth: 'var(--breakpoint-xl, 80rem)',
+  minWidth: 0,
+  marginInline: 'auto',
+} as const;
+const wrapStyle = { minWidth: 0, overflowWrap: 'anywhere' } as const;
+const labelStyle = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--spacing-1)',
+  width: '100%',
+  minWidth: 0,
+} as const;
+const formStyle = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--spacing-2)',
+  minWidth: 0,
+} as const;
+// Native controls are unstyled by the Astryx reset; tokens restore the field look.
+const controlStyle = {
+  width: '100%',
+  minWidth: 0,
+  minHeight: '2.75rem',
+  padding: 'var(--spacing-2)',
+  borderWidth: 'var(--border-width)',
+  borderStyle: 'solid',
+  borderColor: 'var(--color-border-emphasized)',
+  borderRadius: 'var(--radius-element)',
+  backgroundColor: 'var(--color-background-surface)',
+  color: 'var(--color-text-primary)',
+  fontFamily: 'var(--font-family-body)',
+  fontSize: 'var(--text-body-size)',
+} as const;
+
 const emptyCatalogue = (data: Catalogue): boolean => data.products.length === 0 && data.categories.length === 0;
 const validPrice = (value: string): boolean => value.trim() !== '' && Number.isFinite(Number(value)) && Number(value) > 0;
 
@@ -31,7 +68,7 @@ export function CataloguePage() {
   if (phase === 'error') return <LoadError message={error} onRetry={() => void reload()} />;
   if (phase === 'loading' || phase === 'idle' || !data) {
     return (
-      <VStack gap={3}>
+      <VStack gap={3} style={pageStyle}>
         <Skeleton width={200} height={28} />
         <Skeleton width="100%" height={96} />
         <Skeleton width="100%" height={96} />
@@ -98,7 +135,7 @@ export function CataloguePage() {
   }
 
   return (
-    <VStack gap={4}>
+    <VStack gap={4} style={pageStyle}>
       <Heading level={1}>Catalogue</Heading>
       {busy && <BusyNote>Refreshing Catalogue…</BusyNote>}
       {phase === 'empty' && (
@@ -109,30 +146,30 @@ export function CataloguePage() {
         />
       )}
 
-      <Card>
-        <form onSubmit={(event) => void submitCategory(event)}>
+      <Card style={{ minWidth: 0 }}>
+        <form style={formStyle} onSubmit={(event) => void submitCategory(event)}>
           <VStack gap={2}>
             <Heading level={2}>Create Category</Heading>
-            <TextInput id="new-category" label="Category name" value={categoryName} onChange={setCategoryName} isRequired />
+            <TextInput width="100%" id="new-category" label="Category name" value={categoryName} onChange={setCategoryName} isRequired />
             <FieldError message={fieldError('category')} />
             <Button type="submit" label="Create Category" variant="primary" isLoading={creatingCategory.phase === 'loading'} />
           </VStack>
         </form>
       </Card>
 
-      <Card>
-        <form onSubmit={(event) => void submitProduct(event)}>
+      <Card style={{ minWidth: 0 }}>
+        <form style={formStyle} onSubmit={(event) => void submitProduct(event)}>
           <VStack gap={2}>
             <Heading level={2}>Create Product</Heading>
-            <TextInput label="Product name" value={productName} onChange={setProductName} isRequired />
+            <TextInput width="100%" label="Product name" value={productName} onChange={setProductName} isRequired />
             <FieldError message={fieldError('newName')} />
-            <TextInput label="Unit Price" inputMode="decimal" value={unitPrice} onChange={setUnitPrice} isRequired />
+            <TextInput width="100%" label="Unit Price" inputMode="decimal" value={unitPrice} onChange={setUnitPrice} isRequired />
             <FieldError message={fieldError('newPrice')} />
-            <TextInput label="Unit label" value={unitLabel} onChange={setUnitLabel} isRequired />
+            <TextInput width="100%" label="Unit label" value={unitLabel} onChange={setUnitLabel} isRequired />
             <FieldError message={fieldError('unitLabel')} />
-            <label>
+            <label style={labelStyle}>
               <Text>Category</Text>
-              <select value={category} onChange={(event) => setProductCategory(event.target.value)} required>
+              <select style={controlStyle} value={category} onChange={(event) => setProductCategory(event.target.value)} required>
                 {data.categories.map((item) => <option key={item} value={item}>{item}</option>)}
               </select>
             </label>
@@ -149,11 +186,11 @@ export function CataloguePage() {
             <Text>No Products in this Category yet.</Text>
           )}
           {data.products.filter((product) => product.category === item).map((product) => (
-            <Card key={product.name}>
+            <Card key={product.name} style={{ minWidth: 0 }}>
               <VStack gap={2}>
-                <Text weight="semibold">{product.name} — {product.unitPrice} per {product.unitLabel}</Text>
-                <form onSubmit={(event) => void submitRename(event, product)}>
-                  <TextInput
+                <Text style={wrapStyle} weight="semibold">{product.name} — {product.unitPrice} per {product.unitLabel}</Text>
+                <form style={formStyle} onSubmit={(event) => void submitRename(event, product)}>
+                  <TextInput width="100%"
                     label={`Rename ${product.name}`}
                     value={editValue(product, 'name')}
                     onChange={(value) => setEdits((previous) => ({ ...previous, [`${product.name}:name`]: value }))}
@@ -162,8 +199,8 @@ export function CataloguePage() {
                   <FieldError message={fieldError(`${product.name}:name`)} />
                   <Button type="submit" label="Rename" isLoading={renaming.phase === 'loading'} />
                 </form>
-                <form onSubmit={(event) => void submitPrice(event, product)}>
-                  <TextInput
+                <form style={formStyle} onSubmit={(event) => void submitPrice(event, product)}>
+                  <TextInput width="100%"
                     label={`Unit Price of ${product.name}`}
                     inputMode="decimal"
                     value={editValue(product, 'price')}
