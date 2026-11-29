@@ -75,7 +75,7 @@ function Shell() {
           <SideNavSection title="Owner dashboard">{items}</SideNavSection>
         </SideNav>
       }
-      mobileNav={<MobileNav header="Owner">{items}<Button label="Sign out" onClick={signOut} width="100%" /></MobileNav>}
+      mobileNav={{ content: <MobileNav header="Owner">{items}<Button label="Sign out" onClick={signOut} width="100%" /></MobileNav> }}
     >
       {/* DESIGN 6.1: fluid column capped at --breakpoint-xl (1280px), centred. */}
       <Center axis="horizontal" width="100%">
