@@ -25,6 +25,11 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         store = SaleEntryStore(this)
 
+        val title = TextView(this).apply {
+            text = "Café Worker"
+            textSize = 20f
+            setPadding(0, 0, 0, 16)
+        }
         val username = EditText(this).apply { hint = "Worker username" }
         val password = EditText(this).apply {
             hint = "Password"
@@ -39,6 +44,7 @@ class MainActivity : Activity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 32, 32, 32)
+            addView(title)
             addView(username)
             addView(password)
             addView(signIn)
