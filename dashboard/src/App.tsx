@@ -79,7 +79,7 @@ function Shell() {
     >
       {/* DESIGN 6.1: fluid column capped at --breakpoint-xl (1280px), centred. */}
       <Center axis="horizontal" width="100%">
-        <VStack gap={4} width="100%" maxWidth={1280}>
+        <VStack gap={4} width="100%" maxWidth="var(--breakpoint-xl)">
           <Breadcrumbs>
             <BreadcrumbItem href="/" as={NavLink}>Overview</BreadcrumbItem>
             {current !== 'Overview' && <BreadcrumbItem isCurrent>{current}</BreadcrumbItem>}

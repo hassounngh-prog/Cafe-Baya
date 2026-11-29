@@ -8,44 +8,8 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
 import { api, type Catalogue, type Product } from '../api.ts';
+import { controlStyle, formStyle, labelStyle, pageStyle, wrapStyle } from '../layout.ts';
 import { BusyNote, FieldError, LoadError, useAction, useResource } from '../ui.tsx';
-
-// Token-derived fluid column: caps content without fixing a viewport width.
-const pageStyle = {
-  width: '100%',
-  maxWidth: 'var(--breakpoint-xl, 80rem)',
-  minWidth: 0,
-  marginInline: 'auto',
-} as const;
-const wrapStyle = { minWidth: 0, overflowWrap: 'anywhere' } as const;
-const labelStyle = {
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 'var(--spacing-1)',
-  width: '100%',
-  minWidth: 0,
-} as const;
-const formStyle = {
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 'var(--spacing-2)',
-  minWidth: 0,
-} as const;
-// Native controls are unstyled by the Astryx reset; tokens restore the field look.
-const controlStyle = {
-  width: '100%',
-  minWidth: 0,
-  minHeight: '2.75rem',
-  padding: 'var(--spacing-2)',
-  borderWidth: 'var(--border-width)',
-  borderStyle: 'solid',
-  borderColor: 'var(--color-border-emphasized)',
-  borderRadius: 'var(--radius-element)',
-  backgroundColor: 'var(--color-background-surface)',
-  color: 'var(--color-text-primary)',
-  fontFamily: 'var(--font-family-body)',
-  fontSize: 'var(--text-body-size)',
-} as const;
 
 const emptyCatalogue = (data: Catalogue): boolean => data.products.length === 0 && data.categories.length === 0;
 const validPrice = (value: string): boolean => value.trim() !== '' && Number.isFinite(Number(value)) && Number(value) > 0;

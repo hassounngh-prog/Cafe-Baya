@@ -6,6 +6,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
 import { api, type Shift } from '../api.ts';
+import { wrapStyle } from '../layout.ts';
 import { FieldError, useAction } from '../ui.tsx';
 
 export function CredentialsPage() {
@@ -43,7 +44,7 @@ export function CredentialsPage() {
       <form onSubmit={(event) => void submit(event)}>
         <VStack gap={3}>
           <Heading level={1}>Worker credentials</Heading>
-          <Text wordBreak="break-word">Create a credential and assign the Shift in which that Worker may record.</Text>
+          <Text style={wrapStyle}>Create a credential and assign the Shift in which that Worker may record.</Text>
           <TextInput label="Worker username" value={username} onChange={setUsername} isRequired width="100%" />
           <FieldError message={errors['username']} />
           <TextInput label="Password" type="password" value={password} onChange={setPassword} isRequired width="100%" />
@@ -56,7 +57,7 @@ export function CredentialsPage() {
             </select>
           </label>
           <Button type="submit" label="Create Worker credential" variant="primary" isLoading={creating.phase === 'loading'} width="100%" />
-          <Text wordBreak="break-word">{status}</Text>
+          <Text style={wrapStyle}>{status}</Text>
         </VStack>
       </form>
     </Card>

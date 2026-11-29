@@ -12,7 +12,7 @@ const Line = ({ width, index = 0 }: { width: string; index?: number }) => (
 function OverviewSkeleton() {
   return (
     <VStack gap={3}>
-      <Skeleton width="60%" height={28} />
+      <Skeleton width={200} height={28} />
       <Skeleton width="100%" height={80} index={0} />
       <Skeleton width="100%" height={80} index={1} />
     </VStack>
@@ -22,7 +22,7 @@ function OverviewSkeleton() {
 function CatalogueSkeleton() {
   return (
     <VStack gap={3}>
-      <Skeleton width="50%" height={28} />
+      <Skeleton width={200} height={28} />
       <Skeleton width="100%" height={96} index={0} />
       <Skeleton width="100%" height={96} index={1} />
     </VStack>
@@ -32,7 +32,7 @@ function CatalogueSkeleton() {
 function StockSkeleton() {
   return (
     <VStack gap={3}>
-      <Skeleton width="45%" height={28} />
+      <Skeleton width={160} height={28} />
       <Skeleton width="100%" height={128} index={0} />
       <Skeleton width="100%" height={96} index={1} />
     </VStack>

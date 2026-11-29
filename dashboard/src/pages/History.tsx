@@ -8,6 +8,7 @@ import { Table } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 import { api, type SalesData, type StockData, type StockMovement } from '../api.ts';
+import { controlStyle } from '../layout.ts';
 import { BusyNote, LoadError, useResource } from '../ui.tsx';
 
 type HistoryData = { stock: StockData; sales: SalesData };
@@ -103,7 +104,7 @@ export function HistoryPage() {
       {busy && <BusyNote>Refreshing history…</BusyNote>}
       <label>
         <Text>Kind</Text>
-        <select style={{ width: '100%' }} value={kind} onChange={(event) => setKind(event.target.value)}>
+        <select style={controlStyle} value={kind} onChange={(event) => setKind(event.target.value)}>
           <option value="all">All kinds</option>
           <option value="opening">Opening count</option>
           <option value="sale">Sale deduction</option>

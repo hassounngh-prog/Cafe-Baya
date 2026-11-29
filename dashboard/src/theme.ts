@@ -20,6 +20,8 @@ const tokens: Record<string, TokenValue> = {
 };
 
 const localTokens: Record<string, TokenValue> = {
+  '--breakpoint-xl': '80rem',
+  '--cafe-control-min-height': '2.75rem',
   '--color-espresso': '#39221e',
   '--color-gold': '#af751b',
   '--color-ochre': '#bc924c',
