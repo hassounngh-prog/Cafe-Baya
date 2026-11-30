@@ -10,6 +10,9 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
+// A 401 means the token expired; callers must re-sign-in instead of treating it as offline.
+class UnauthorizedException : IllegalStateException("Session expired")
+
 // Thin HTTP client: the Core remains the only place that validates entries or prices.
 class ApiClient {
     data class ProductQuantity(val name: String, val unitLabel: String, val quantity: Int)
@@ -87,6 +90,7 @@ class ApiClient {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code == 401) throw UnauthorizedException()
             if (code !in 200..299) throw IllegalStateException("HTTP $code: $text")
             text
         } finally {

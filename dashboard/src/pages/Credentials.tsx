@@ -6,6 +6,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
 import { api, type Shift } from '../api.ts';
+import { wrapStyle } from '../layout.ts';
 import { FieldError, useAction } from '../ui.tsx';
 
 export function CredentialsPage() {
@@ -43,20 +44,20 @@ export function CredentialsPage() {
       <form onSubmit={(event) => void submit(event)}>
         <VStack gap={3}>
           <Heading level={1}>Worker credentials</Heading>
-          <Text>Create a credential and assign the Shift in which that Worker may record.</Text>
-          <TextInput label="Worker username" value={username} onChange={setUsername} isRequired />
+          <Text style={wrapStyle}>Create a credential and assign the Shift in which that Worker may record.</Text>
+          <TextInput label="Worker username" value={username} onChange={setUsername} isRequired width="100%" />
           <FieldError message={errors['username']} />
-          <TextInput label="Password" type="password" value={password} onChange={setPassword} isRequired />
+          <TextInput label="Password" type="password" value={password} onChange={setPassword} isRequired width="100%" />
           <FieldError message={errors['password']} />
           <label>
             <Text>Assigned Shift</Text>
-            <select value={shift} onChange={(event) => setShift(event.target.value as Shift)} required>
+            <select style={{ width: '100%' }} value={shift} onChange={(event) => setShift(event.target.value as Shift)} required>
               <option value="morning">Morning, 06:00–14:00</option>
               <option value="afternoon">Afternoon, 14:00–22:00</option>
             </select>
           </label>
-          <Button type="submit" label="Create Worker credential" variant="primary" isLoading={creating.phase === 'loading'} />
-          <Text>{status}</Text>
+          <Button type="submit" label="Create Worker credential" variant="primary" isLoading={creating.phase === 'loading'} width="100%" />
+          <Text style={wrapStyle}>{status}</Text>
         </VStack>
       </form>
     </Card>

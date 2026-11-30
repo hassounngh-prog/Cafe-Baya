@@ -7,6 +7,7 @@ import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 import { api, type DayTotals, type SalesData, type Totals } from '../api.ts';
+import { controlStyle, labelStyle, pageStyle, wrapStyle } from '../layout.ts';
 import { BusyNote, LoadError, useResource } from '../ui.tsx';
 
 function tunisiaToday(): string {
@@ -26,10 +27,10 @@ const totalText = (totals: Totals): string =>
 
 function TotalsCard({ title, totals }: { title: string; totals: Totals }) {
   return (
-    <Card>
+    <Card style={{ minWidth: 0 }}>
       <VStack gap={1}>
-        <Text weight="semibold">{title}</Text>
-        <Text>{totalText(totals)}</Text>
+        <Text style={wrapStyle} weight="semibold">{title}</Text>
+        <Text style={wrapStyle}>{totalText(totals)}</Text>
       </VStack>
     </Card>
   );
@@ -46,7 +47,7 @@ export function OverviewPage() {
   if (phase === 'error') return <LoadError message={error} onRetry={() => void reload()} />;
   if (phase === 'loading' || phase === 'idle') {
     return (
-      <VStack gap={3}>
+      <VStack gap={3} style={pageStyle}>
         <Skeleton width={200} height={28} />
         <Skeleton width="100%" height={80} />
         <Skeleton width="100%" height={80} />
@@ -72,12 +73,12 @@ export function OverviewPage() {
   for (const undo of undos) quantities.set(undo.product, (quantities.get(undo.product) ?? 0) + undo.quantity);
 
   return (
-    <VStack gap={4}>
+    <VStack gap={4} style={pageStyle}>
       <Heading level={1}>Overview</Heading>
       {busy && <BusyNote>Refreshing figures…</BusyNote>}
-      <label>
-        <Text>Date (Tunisia)</Text>
-        <input type="date" value={date} onChange={(event) => setDate(event.target.value)} required />
+      <label style={labelStyle}>
+        <Text style={wrapStyle}>Date (Tunisia)</Text>
+        <input type="date" value={date} onChange={(event) => setDate(event.target.value)} required style={controlStyle} />
       </label>
       <Heading level={2}>Shift totals</Heading>
       <TotalsCard title="Morning Shift, 06:00–14:00" totals={data.totals.morning} />
@@ -85,9 +86,9 @@ export function OverviewPage() {
       <Heading level={2}>Combined Total</Heading>
       <TotalsCard title={`Combined Total for ${data.totals.date}`} totals={data.totals.combined} />
       <Heading level={2}>Recorded sales</Heading>
-      <Text>Total quantity: {totalQuantity} · Total money: {money}</Text>
+      <Text style={wrapStyle}>Total quantity: {totalQuantity} · Total money: {money}</Text>
       {[...quantities].map(([product, quantity]) => (
-        <Text key={product}>{product} — {quantity}</Text>
+        <Text key={product} style={wrapStyle}>{product} — {quantity}</Text>
       ))}
     </VStack>
   );

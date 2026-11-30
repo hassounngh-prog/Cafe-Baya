@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import worker from './index.ts';
 import { createD1CatalogueStore, type CatalogueStore, type D1CatalogueDatabase } from '../core/catalogue.ts';
 import type { CredentialRecord, D1CredentialDatabase } from '../core/credentials.ts';
-import type { D1SaleDatabase } from '../core/sales.ts';
-import type { D1StockDatabase } from '../core/stock.ts';
-import type { Role, Shift } from '../core/seam.ts';
+import { createD1SaleStore, type D1SaleDatabase } from '../core/sales.ts';
+import { createD1StockStore, type D1StockDatabase } from '../core/stock.ts';
+import { buildSaleEntry, type Role, type Shift } from '../core/seam.ts';
 
 // Minimal D1 stub: credentials are inserted/looked up by username; stock counts are an append-only movement log.
 type Movement = { id: string; product: string; location: string; quantity: number; kind: string };
@@ -30,7 +30,7 @@ type Undo = {
   undoneAt: string;
 };
 
-function fakeD1(): D1CredentialDatabase & D1StockDatabase & D1SaleDatabase & D1CatalogueDatabase {
+function fakeD1(): D1CredentialDatabase & D1StockDatabase & D1SaleDatabase & D1CatalogueDatabase & { batches: { sql: string }[][] } {
   const credentials = new Map<string, CredentialRecord>();
   const movements: Movement[] = [];
   const sales: Sale[] = [];
@@ -38,6 +38,7 @@ function fakeD1(): D1CredentialDatabase & D1StockDatabase & D1SaleDatabase & D1C
   const categories: string[] = [];
   const products: ProductRow[] = [];
   const statement = (sql: string, values: unknown[]) => ({
+    sql,
     bind(...next: unknown[]) {
       return statement(sql, next);
     },
@@ -126,7 +127,16 @@ function fakeD1(): D1CredentialDatabase & D1StockDatabase & D1SaleDatabase & D1C
       return { results: [] as T[] };
     },
   });
-  return { prepare: (sql) => statement(sql, []) };
+  const batches: { sql: string }[][] = [];
+  return {
+    prepare: (sql) => statement(sql, []),
+    async batch(statements: ReturnType<typeof statement>[]) {
+      batches.push(statements.map((item) => ({ sql: item.sql })));
+      for (const item of statements) await item.run();
+      return [];
+    },
+    batches,
+  };
 }
 
 const env = {
@@ -658,4 +668,79 @@ test('Direct browser refresh on page URLs that share API paths serves the SPA sh
     assert.equal(response.status, 200, path);
     assert.equal(await response.text(), 'asset', path);
   }
+});
+
+test('Sync records the worker from the token, ignoring a different worker id in the body', async () => {
+  const signedIn = await request('/auth/sign-in', 'POST', {
+    username: env.OWNER_USERNAME,
+    password: env.OWNER_PASSWORD,
+  });
+  const { token } = (await signedIn.json()) as { token: string };
+
+  assert.equal((await request('/catalogue/categories', 'POST', { name: 'identity-coffee' }, token)).status, 201);
+  assert.equal((await request('/catalogue/products', 'POST', {
+    name: 'identity latte', unitPrice: 2, unitLabel: 'cup', category: 'identity-coffee',
+  }, token)).status, 201);
+
+  const credential = { username: 'worker-identity', password: 'worker-password', shift: 'morning' as const };
+  assert.equal((await request('/auth/worker-credentials', 'POST', credential, token)).status, 201);
+  const { token: workerToken } = (await (await request('/auth/sign-in', 'POST', credential)).json()) as { token: string };
+  const tokenWorkerId = (
+    JSON.parse(Buffer.from(workerToken.slice(0, workerToken.indexOf('.')), 'base64url').toString('utf8')) as { sub: string }
+  ).sub;
+
+  const claimed = 'attacker-worker-id';
+  assert.equal((await request('/sale-entries/sync', 'POST', {
+    entries: [{
+      id: 'identity-sale', idempotencyKey: 'identity-key', product: 'identity latte',
+      worker: claimed, shift: 'morning', recordedAt: '2026-11-28T08:00:00Z',
+    }],
+  }, workerToken)).status, 200);
+
+  const sales = (await (await request('/sale-entries', 'GET', {}, token)).json()) as {
+    entries: { id: string; worker: string }[];
+  };
+  const stored = sales.entries.find((entry) => entry.id === 'identity-sale');
+  assert.ok(stored);
+  assert.equal(stored.worker, tokenWorkerId);
+  assert.notEqual(stored.worker, claimed);
+});
+
+test('sale append and its stock movement are written in one atomic D1 batch', async () => {
+  const db = fakeD1();
+  const store = createD1SaleStore(db);
+  const entry = buildSaleEntry({
+    id: 'atomic-sale', idempotencyKey: 'atomic-sale-key', product: 'atomic product',
+    worker: 'worker-x', shift: 'morning', recordedAt: '2026-11-28T08:00:00Z',
+  }, 2);
+  assert.equal(await store.append(entry), true);
+  const batches = (db as unknown as { batches: { sql: string }[][] }).batches;
+  assert.equal(batches?.length, 1);
+  assert.equal(batches[0].length, 2);
+});
+
+test('undo append and its stock movement are written in one atomic D1 batch', async () => {
+  const db = fakeD1();
+  const store = createD1SaleStore(db);
+  const undo = {
+    id: 'atomic-undo', targetId: 'atomic-target', worker: 'worker-x',
+    product: 'atomic product', quantity: -1 as const, unitPriceSnapshot: 2, undoneAt: '2026-11-28T08:01:00Z',
+  };
+  assert.equal(await store.appendUndo(undo), true);
+  const batches = (db as unknown as { batches: { sql: string }[][] }).batches;
+  assert.equal(batches?.length, 1);
+  assert.equal(batches[0].length, 2);
+});
+
+test('transfer two stock movements are written in one atomic D1 batch', async () => {
+  const db = fakeD1();
+  const store = createD1StockStore(db);
+  await store.transfer('atomic product', 2);
+  const batches = (db as unknown as { batches: { sql: string }[][] }).batches;
+  assert.equal(batches?.length, 1);
+  assert.equal(batches[0].length, 2);
+  assert.deepEqual((await store.stockMovements()).map((move) => [move.location, move.quantity]), [
+    ['debou', -2],
+    ['comptoir', 2],
+  ]);
 });

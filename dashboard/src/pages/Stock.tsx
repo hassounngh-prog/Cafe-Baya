@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useCallback, useState, type FormEvent } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
@@ -8,16 +8,18 @@ import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
 import { api, type Catalogue, type Location, type StockData } from '../api.ts';
+import { controlStyle, formStyle, labelStyle, pageStyle, wrapStyle } from '../layout.ts';
 import { BusyNote, FieldError, LoadError, useAction, useResource } from '../ui.tsx';
 
 type StockView = { stock: StockData; catalogue: Catalogue };
 const noProducts = (data: StockView): boolean => data.catalogue.products.length === 0;
 
 export function StockPage() {
-  const { phase, data, error, busy, reload } = useResource(
-    () => Promise.all([api.stock(), api.catalogue()]).then(([stock, catalogue]) => ({ stock, catalogue })),
-    noProducts,
+  const load = useCallback(
+    (): Promise<StockView> => Promise.all([api.stock(), api.catalogue()]).then(([stock, catalogue]) => ({ stock, catalogue })),
+    [],
   );
+  const { phase, data, error, busy, reload } = useResource(load, noProducts);
   const settingCount = useAction('Opening count set.');
   const transferring = useAction('Transfer recorded.');
   const [product, setProduct] = useState('');
@@ -30,7 +32,7 @@ export function StockPage() {
   if (phase === 'error') return <LoadError message={error} onRetry={() => void reload()} />;
   if (phase === 'loading' || phase === 'idle' || !data) {
     return (
-      <VStack gap={3}>
+      <VStack gap={3} style={pageStyle}>
         <Skeleton width={160} height={28} />
         <Skeleton width="100%" height={128} />
         <Skeleton width="100%" height={96} />
@@ -92,42 +94,42 @@ export function StockPage() {
   }
 
   return (
-    <VStack gap={4}>
+    <VStack gap={4} style={pageStyle}>
       <Heading level={1}>Stock</Heading>
       {busy && <BusyNote>Refreshing stock…</BusyNote>}
 
-      <Card>
+      <Card style={{ minWidth: 0 }}>
         <VStack gap={2}>
           <Heading level={2}>Opening counts</Heading>
           {stock.openingCounts.length === 0 ? (
             <Text>No opening counts are set yet.</Text>
           ) : (
             stock.openingCounts.map((count) => (
-              <Text key={`${count.product}-${count.location}`}>
+              <Text style={wrapStyle} key={`${count.product}-${count.location}`}>
                 {count.product} — {count.location === 'debou' ? 'Debou' : 'Comptoir'}: {count.quantity} (set once)
               </Text>
             ))
           )}
-          <form onSubmit={(event) => void submitCount(event)}>
+          <form style={formStyle} onSubmit={(event) => void submitCount(event)}>
             <VStack gap={2}>
               <Heading level={3}>Set opening count</Heading>
-              <label>
+              <label style={labelStyle}>
                 <Text>Product</Text>
-                <select value={effectiveProduct} onChange={(event) => setProduct(event.target.value)} required>
+                <select style={controlStyle} value={effectiveProduct} onChange={(event) => setProduct(event.target.value)} required>
                   {[...new Set(available.map((pair) => pair.product))].map((name) => (
                     <option key={name} value={name}>{name}</option>
                   ))}
                 </select>
               </label>
-              <label>
+              <label style={labelStyle}>
                 <Text>Location</Text>
-                <select value={effectiveLocation} onChange={(event) => setLocation(event.target.value as Location)} required>
+                <select style={controlStyle} value={effectiveLocation} onChange={(event) => setLocation(event.target.value as Location)} required>
                   {places.map((place) => (
                     <option key={place} value={place}>{place === 'debou' ? 'Debou' : 'Comptoir'}</option>
                   ))}
                 </select>
               </label>
-              <TextInput label="Opening count" inputMode="numeric" value={quantity} onChange={setQuantity} isRequired />
+              <TextInput width="100%" label="Opening count" inputMode="numeric" value={quantity} onChange={setQuantity} isRequired />
               <FieldError message={errors['count']} />
               <Button type="submit" label="Set opening count" variant="primary" isLoading={settingCount.phase === 'loading'} />
             </VStack>
@@ -135,32 +137,32 @@ export function StockPage() {
         </VStack>
       </Card>
 
-      <Card>
-        <form onSubmit={(event) => void submitTransfer(event)}>
+      <Card style={{ minWidth: 0 }}>
+        <form style={formStyle} onSubmit={(event) => void submitTransfer(event)}>
           <VStack gap={2}>
             <Heading level={2}>Transfer from Debou to Comptoir</Heading>
-            <label>
+            <label style={labelStyle}>
               <Text>Product</Text>
-              <select value={transferName} onChange={(event) => setTransferProduct(event.target.value)} required>
+              <select style={controlStyle} value={transferName} onChange={(event) => setTransferProduct(event.target.value)} required>
                 {catalogue.products.map((item) => <option key={item.name} value={item.name}>{item.name}</option>)}
               </select>
             </label>
-            <TextInput label="Quantity to transfer" inputMode="numeric" value={transferQuantity} onChange={setTransferQuantity} isRequired />
+            <TextInput width="100%" label="Quantity to transfer" inputMode="numeric" value={transferQuantity} onChange={setTransferQuantity} isRequired />
             <FieldError message={errors['transfer']} />
             <Button type="submit" label="Record Transfer" variant="primary" isLoading={transferring.phase === 'loading'} />
           </VStack>
         </form>
       </Card>
 
-      <Card>
+      <Card style={{ minWidth: 0 }}>
         <VStack gap={2}>
           <Heading level={2}>Current stock by location</Heading>
           {catalogue.products.map((item) => (
-            <Text key={item.name}>
+            <Text style={wrapStyle} key={item.name}>
               {item.name} — Debou: {current.get(item.name)?.debou ?? 0} · Comptoir: {current.get(item.name)?.comptoir ?? 0}
             </Text>
           ))}
-          <Text>Figures are summed from recorded StockMovements only.</Text>
+          <Text style={wrapStyle}>Figures are summed from recorded StockMovements only.</Text>
         </VStack>
       </Card>
     </VStack>

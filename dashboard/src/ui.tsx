@@ -64,6 +64,7 @@ export function LoadError({ message, onRetry }: { message: string; onRetry: () =
   return (
     <Banner
       status="error"
+      role="alert"
       title="This page could not load"
       description={message}
       endContent={<Button label="Retry" variant="secondary" onClick={onRetry} />}

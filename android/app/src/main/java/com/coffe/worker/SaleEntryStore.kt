@@ -24,6 +24,7 @@ class SaleEntryStore(context: Context) {
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS undos (id TEXT PRIMARY KEY, target_id TEXT NOT NULL UNIQUE)",
         )
+        db.execSQL("CREATE TABLE IF NOT EXISTS synced (id TEXT PRIMARY KEY)")
     }
 
     // INSERT OR IGNORE makes a repeated idempotency key a no-op locally too.
@@ -55,6 +56,16 @@ class SaleEntryStore(context: Context) {
         "SELECT id, idempotency_key, product, worker, shift, recorded_at FROM sale_entries " +
             "WHERE id NOT IN (SELECT target_id FROM undos) ORDER BY recorded_at",
     )
+
+    fun unsynced(): List<SaleEntry> = read(
+        "SELECT id, idempotency_key, product, worker, shift, recorded_at FROM sale_entries " +
+            "WHERE id NOT IN (SELECT target_id FROM undos) " +
+            "AND id NOT IN (SELECT id FROM synced) ORDER BY recorded_at",
+    )
+
+    fun markSynced(entries: List<SaleEntry>) = entries.forEach {
+        db.execSQL("INSERT OR IGNORE INTO synced (id) VALUES (?)", arrayOf<Any>(it.id))
+    }
 
     private fun read(sql: String): List<SaleEntry> {
         val entries = mutableListOf<SaleEntry>()

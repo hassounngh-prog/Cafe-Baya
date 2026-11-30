@@ -11,6 +11,7 @@ export interface D1StockStatement {
 
 export interface D1StockDatabase {
   prepare(sql: string): D1StockStatement;
+  batch(statements: D1StockStatement[]): Promise<unknown[]>;
 }
 
 export interface StockStore {
@@ -37,13 +38,14 @@ export function createD1StockStore(db: D1StockDatabase): StockStore {
         .run();
     },
     async transfer(product, quantity) {
-      // Two movements keep the append-only log's one-location-per-row shape.
-      for (const movement of buildTransferMovements({ product, quantity })) {
-        await db
-          .prepare('INSERT INTO stock_movements (id, product, location, quantity, kind) VALUES (?, ?, ?, ?, ?)')
-          .bind(crypto.randomUUID(), movement.product, movement.location, movement.quantity, movement.kind)
-          .run();
-      }
+      // Two movements keep the log's one-location-per-row shape; one batch keeps them atomic.
+      await db.batch(
+        buildTransferMovements({ product, quantity }).map((movement) =>
+          db
+            .prepare('INSERT INTO stock_movements (id, product, location, quantity, kind) VALUES (?, ?, ?, ?, ?)')
+            .bind(crypto.randomUUID(), movement.product, movement.location, movement.quantity, movement.kind),
+        ),
+      );
     },
     async openingCounts() {
       const { results } = await db

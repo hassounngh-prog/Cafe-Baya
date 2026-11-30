@@ -1,8 +1,9 @@
 import { lazy, Suspense, type ComponentType } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { AppShell } from '@astryxdesign/core/AppShell';
+import { Center } from '@astryxdesign/core/Center';
 import { BreadcrumbItem, Breadcrumbs } from '@astryxdesign/core/Breadcrumbs';
-import { Heading } from '@astryxdesign/core/Heading';
+import { TopNav } from '@astryxdesign/core/TopNav';
 import { MobileNav } from '@astryxdesign/core/MobileNav';
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from '@astryxdesign/core/SideNav';
 import { useToast } from '@astryxdesign/core/Toast';
@@ -65,7 +66,7 @@ function Shell() {
   return (
     <AppShell
       contentPadding={4}
-      topNav={<Heading level={2}>Café Operations — Owner</Heading>}
+      topNav={<TopNav label="Café Operations navigation" heading="Café Operations — Owner" />}
       sideNav={
         <SideNav
           header={<SideNavHeading heading="Owner" subheading="Café Operations" />}
@@ -74,17 +75,20 @@ function Shell() {
           <SideNavSection title="Owner dashboard">{items}</SideNavSection>
         </SideNav>
       }
-      mobileNav={<MobileNav header="Owner">{items}<Button label="Sign out" onClick={signOut} width="100%" /></MobileNav>}
+      mobileNav={{ content: <MobileNav header="Owner">{items}<Button label="Sign out" onClick={signOut} width="100%" /></MobileNav> }}
     >
-      <VStack gap={4}>
-        <Breadcrumbs>
-          <BreadcrumbItem href="/" as={NavLink}>Overview</BreadcrumbItem>
-          {current !== 'Overview' && <BreadcrumbItem isCurrent>{current}</BreadcrumbItem>}
-        </Breadcrumbs>
-        <Suspense fallback={<PageSkeleton path={location.pathname} />}>
-          <Outlet />
-        </Suspense>
-      </VStack>
+      {/* DESIGN 6.1: fluid column capped at --breakpoint-xl (1280px), centred. */}
+      <Center axis="horizontal" width="100%">
+        <VStack gap={4} width="100%" maxWidth="var(--breakpoint-xl)">
+          <Breadcrumbs>
+            <BreadcrumbItem href="/" as={NavLink}>Overview</BreadcrumbItem>
+            {current !== 'Overview' && <BreadcrumbItem isCurrent>{current}</BreadcrumbItem>}
+          </Breadcrumbs>
+          <Suspense fallback={<PageSkeleton path={location.pathname} />}>
+            <Outlet />
+          </Suspense>
+        </VStack>
+      </Center>
     </AppShell>
   );
 }

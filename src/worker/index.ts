@@ -199,12 +199,8 @@ export default {
         for (const input of entries) {
           const product = products.find((item) => item.name === input?.product);
           if (!product) return new Response('Unknown product', { status: 400 });
-          const entry = buildSaleEntry({ ...input, shift: identity.shift }, product.unitPrice);
+          const entry = buildSaleEntry({ ...input, worker: identity.id, shift: identity.shift }, product.unitPrice);
           if (!(await store.append(entry))) continue; // replayed idempotency key: no second entry
-          await env.DB
-            .prepare('INSERT INTO stock_movements (id, product, location, quantity, kind) VALUES (?, ?, ?, ?, ?)')
-            .bind(crypto.randomUUID(), entry.product, 'comptoir', -1, 'sale')
-            .run();
           recorded += 1;
         }
         return Response.json({ recorded });
@@ -231,10 +227,6 @@ export default {
           ...(targetId ? { targetId } : {}),
         });
         if (!(await store.appendUndo(undo))) return new Response('SaleEntry already undone', { status: 400 });
-        await env.DB
-          .prepare('INSERT INTO stock_movements (id, product, location, quantity, kind) VALUES (?, ?, ?, ?, ?)')
-          .bind(crypto.randomUUID(), undo.product, 'comptoir', 1, 'undo')
-          .run();
         return Response.json({ undo });
       } catch (error) {
         if (error instanceof AuthenticationError) return new Response('Unauthorized', { status: 401 });

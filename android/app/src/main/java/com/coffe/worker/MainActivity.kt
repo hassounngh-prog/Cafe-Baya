@@ -20,18 +20,24 @@ class MainActivity : Activity() {
     private var token: String? = null
     private var worker: String = ""
     private var products: List<ApiClient.ProductQuantity> = emptyList()
+    private lateinit var status: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = SaleEntryStore(this)
 
+        val title = TextView(this).apply {
+            text = "Café Worker"
+            textSize = 20f
+            setPadding(0, 0, 0, 16)
+        }
         val username = EditText(this).apply { hint = "Worker username" }
         val password = EditText(this).apply {
             hint = "Password"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
         val signIn = Button(this).apply { text = "Sign in" }
-        val status = TextView(this).apply { text = "Not signed in" }
+        status = TextView(this).apply { text = "Not signed in" }
         val productList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val syncNow = Button(this).apply { text = "Sync now" }
         val undoLast = Button(this).apply { text = "Undo last SaleEntry" }
@@ -39,6 +45,7 @@ class MainActivity : Activity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 32, 32, 32)
+            addView(title)
             addView(username)
             addView(password)
             addView(signIn)
@@ -79,7 +86,7 @@ class MainActivity : Activity() {
 
     private fun render(list: LinearLayout) {
         list.removeAllViews()
-        val recordedLocally = store.active().groupingBy { it.product }.eachCount()
+        val recordedLocally = store.unsynced().groupingBy { it.product }.eachCount()
         products.forEach { item ->
             list.addView(
                 Button(this).apply {
@@ -128,6 +135,8 @@ class MainActivity : Activity() {
                     render(list)
                     Toast.makeText(this, "Undone one ${entry.product}", Toast.LENGTH_SHORT).show()
                 }
+            } catch (error: UnauthorizedException) {
+                runOnUiThread { sessionExpired() }
             } catch (error: Exception) {
                 runOnUiThread { Toast.makeText(this, "Undo refused: ${error.message}", Toast.LENGTH_SHORT).show() }
             }
@@ -137,12 +146,21 @@ class MainActivity : Activity() {
     private fun sync() {
         val currentToken = token ?: return
         Thread {
+            val entries = store.all()
             try {
-                val recorded = api.sync(currentToken, store.all())
+                val recorded = api.sync(currentToken, entries)
+                store.markSynced(entries)
                 runOnUiThread { Toast.makeText(this, "Synced $recorded new SaleEntries", Toast.LENGTH_SHORT).show() }
+            } catch (error: UnauthorizedException) {
+                runOnUiThread { sessionExpired() }
             } catch (error: Exception) {
                 runOnUiThread { Toast.makeText(this, "Offline — entries stay queued locally", Toast.LENGTH_SHORT).show() }
             }
         }.start()
+    }
+
+    private fun sessionExpired() {
+        token = null
+        status.text = "Session expired — sign in again"
     }
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
@@ -8,6 +8,7 @@ import { Table } from '@astryxdesign/core/Table';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 import { api, type SalesData, type StockData, type StockMovement } from '../api.ts';
+import { controlStyle } from '../layout.ts';
 import { BusyNote, LoadError, useResource } from '../ui.tsx';
 
 type HistoryData = { stock: StockData; sales: SalesData };
@@ -68,10 +69,11 @@ function buildRows({ stock, sales }: HistoryData): Row[] {
 }
 
 export function HistoryPage() {
-  const { phase, data, error, busy, reload } = useResource(
-    () => Promise.all([api.stock(), api.saleEntries()]).then(([stock, sales]) => ({ stock, sales })),
-    noMovements,
+  const load = useCallback(
+    (): Promise<HistoryData> => Promise.all([api.stock(), api.saleEntries()]).then(([stock, sales]) => ({ stock, sales })),
+    [],
   );
+  const { phase, data, error, busy, reload } = useResource(load, noMovements);
   const [kind, setKind] = useState('all');
 
   if (phase === 'error') return <LoadError message={error} onRetry={() => void reload()} />;
@@ -103,7 +105,7 @@ export function HistoryPage() {
       {busy && <BusyNote>Refreshing history…</BusyNote>}
       <label>
         <Text>Kind</Text>
-        <select value={kind} onChange={(event) => setKind(event.target.value)}>
+        <select style={controlStyle} value={kind} onChange={(event) => setKind(event.target.value)}>
           <option value="all">All kinds</option>
           <option value="opening">Opening count</option>
           <option value="sale">Sale deduction</option>
@@ -116,6 +118,7 @@ export function HistoryPage() {
           <EmptyState title="No movements of this kind" description="Choose another kind to see recorded activity." />
         ) : (
           <Table
+            aria-label="History"
             data={rows}
             idKey="key"
             columns={[
