@@ -15,6 +15,37 @@ function Check-LastExit {
     if ($LASTEXITCODE -ne 0) { throw "Command failed with exit code $LASTEXITCODE" }
 }
 
+function Place-EmulatorWindow {
+    $proc = $null
+    for ($i = 0; $i -lt 30; $i++) {
+        $proc = Get-Process qemu-system-x86_64 -ErrorAction SilentlyContinue |
+            Where-Object { $_.MainWindowTitle -like 'Android Emulator*' -and $_.MainWindowHandle -ne 0 } |
+            Select-Object -First 1
+        if ($proc) { break }
+        Start-Sleep -Seconds 1
+    }
+    if (-not $proc) { throw 'Emulator window not found' }
+
+    if (-not ('CoffeWin32' -as [type])) {
+        Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class CoffeWin32 {
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
+}
+'@
+    }
+
+    $hwnd = $proc.MainWindowHandle
+    [CoffeWin32]::ShowWindow($hwnd, 9) | Out-Null
+    [CoffeWin32]::MoveWindow($hwnd, 980, 140, 760, 880, $true) | Out-Null
+    [CoffeWin32]::SetForegroundWindow($hwnd) | Out-Null
+    $shell = New-Object -ComObject WScript.Shell
+    $null = $shell.AppActivate($proc.MainWindowTitle)
+}
+
 $devices = & $adb devices | Select-String 'device$'
 if (-not $devices) {
     Write-Host "Starting AVD $avd ..."
@@ -32,8 +63,8 @@ for ($i = 0; $i -lt 120; $i++) {
 }
 if ($boot -ne '1') { throw 'Android boot did not complete in time' }
 
-$shell = New-Object -ComObject WScript.Shell
-$null = $shell.AppActivate("Android Emulator - $avd`:5554")
+Write-Host 'Placing emulator window on screen ...'
+Place-EmulatorWindow
 
 Set-Location (Join-Path $repo 'android')
 Write-Host 'Building APK ...'
