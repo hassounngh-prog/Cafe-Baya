@@ -128,9 +128,14 @@ class MainActivity : Activity() {
         }
         Thread {
             try {
-                // The Core owns the 2-minute, Shift and ownership rules; it refuses with the reason.
-                api.undo(currentToken, entry)
-                store.markUndone(entry.id)
+                // An unsynced entry never reached the Core, which would refuse to undo it.
+                if (store.unsynced().any { it.id == entry.id }) {
+                    store.markUndone(entry.id)
+                } else {
+                    // The Core owns the 2-minute, Shift and ownership rules; it refuses with the reason.
+                    api.undo(currentToken, entry)
+                    store.markUndone(entry.id)
+                }
                 runOnUiThread {
                     render(list)
                     Toast.makeText(this, "Undone one ${entry.product}", Toast.LENGTH_SHORT).show()
@@ -146,7 +151,7 @@ class MainActivity : Activity() {
     private fun sync() {
         val currentToken = token ?: return
         Thread {
-            val entries = store.all()
+            val entries = store.unsynced()
             try {
                 val recorded = api.sync(currentToken, entries)
                 store.markSynced(entries)

@@ -22,6 +22,56 @@ export interface CredentialStore {
   findByUsername(username: string): Promise<CredentialRecord | undefined>;
 }
 
+export interface SignInKey {
+  ip: string;
+  username: string;
+}
+
+export const SIGN_IN_FAILURE_LIMIT = 5;
+export const SIGN_IN_WINDOW_MS = 15 * 60 * 1000;
+
+// Minimal structural type: avoids a Workers-only SDK dependency in the seam.
+export interface D1RateLimitDatabase {
+  prepare(sql: string): {
+    bind(...values: unknown[]): {
+      run(): Promise<unknown>;
+      first<T>(): Promise<T | null>;
+    };
+  };
+}
+
+export interface SignInRateLimiter {
+  blocked(key: SignInKey): Promise<boolean>;
+  recordFailure(key: SignInKey): Promise<void>;
+  clear(key: SignInKey): Promise<void>;
+}
+
+// Failures are an event log: count recent rows per IP+username, delete them all on success.
+export function createSignInRateLimiter(db: D1RateLimitDatabase, now: () => number = Date.now): SignInRateLimiter {
+  const recent = (key: SignInKey) =>
+    db
+      .prepare('SELECT COUNT(*) AS count FROM auth_sign_in_failures WHERE ip = ? AND username = ? AND failed_at > ?')
+      .bind(key.ip, key.username, now() - SIGN_IN_WINDOW_MS)
+      .first<{ count: number }>();
+  return {
+    async blocked(key) {
+      return ((await recent(key))?.count ?? 0) >= SIGN_IN_FAILURE_LIMIT;
+    },
+    async recordFailure(key) {
+      await db
+        .prepare('INSERT INTO auth_sign_in_failures (ip, username, failed_at) VALUES (?, ?, ?)')
+        .bind(key.ip, key.username, now())
+        .run();
+    },
+    async clear(key) {
+      await db
+        .prepare('DELETE FROM auth_sign_in_failures WHERE ip = ? AND username = ?')
+        .bind(key.ip, key.username)
+        .run();
+    },
+  };
+}
+
 // Minimal structural type: avoids a Workers-only SDK dependency in the seam.
 export interface D1CredentialDatabase {
   prepare(sql: string): {

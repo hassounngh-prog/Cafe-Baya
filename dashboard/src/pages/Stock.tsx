@@ -9,7 +9,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { VStack } from '@astryxdesign/core/VStack';
 import { api, type Catalogue, type Location, type StockData } from '../api.ts';
 import { controlStyle, formStyle, labelStyle, pageStyle, wrapStyle } from '../layout.ts';
-import { BusyNote, FieldError, LoadError, useAction, useResource } from '../ui.tsx';
+import { BusyNote, FieldError, InlineLoadError, LoadError, useAction, useResource } from '../ui.tsx';
 
 type StockView = { stock: StockData; catalogue: Catalogue };
 const noProducts = (data: StockView): boolean => data.catalogue.products.length === 0;
@@ -29,7 +29,7 @@ export function StockPage() {
   const [transferQuantity, setTransferQuantity] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  if (phase === 'error') return <LoadError message={error} onRetry={() => void reload()} />;
+  if (phase === 'error' && !data) return <LoadError message={error} onRetry={() => void reload()} />;
   if (phase === 'loading' || phase === 'idle' || !data) {
     return (
       <VStack gap={3} style={pageStyle}>
@@ -97,6 +97,7 @@ export function StockPage() {
     <VStack gap={4} style={pageStyle}>
       <Heading level={1}>Stock</Heading>
       {busy && <BusyNote>Refreshing stock…</BusyNote>}
+      {error && <InlineLoadError message={error} onRetry={() => void reload()} />}
 
       <Card style={{ minWidth: 0 }}>
         <VStack gap={2}>

@@ -4,6 +4,7 @@ import type { Catalogue, Product } from './seam.ts';
 export interface D1CatalogueStatement {
   bind(...values: unknown[]): {
     run(): Promise<unknown>;
+    first<T>(): Promise<T | null>;
     all<T>(): Promise<{ results: T[] }>;
   };
   all<T>(): Promise<{ results: T[] }>;
@@ -60,6 +61,17 @@ export function createD1CatalogueStore(db: D1CatalogueDatabase): CatalogueStore 
       if (!newName) throw new Error('Product name required');
       if (newName !== currentName && products.some((item) => item.name === newName)) {
         throw new Error('Product already exists');
+      }
+      const referenced = await Promise.all(
+        ['sale_entries', 'undo_entries', 'stock_movements'].map((table) =>
+          db
+            .prepare(`SELECT 1 AS used FROM ${table} WHERE product = ? LIMIT 1`)
+            .bind(currentName)
+            .first<{ used: number }>(),
+        ),
+      );
+      if (referenced.some(Boolean)) {
+        throw new Error(`Product '${currentName}' is referenced by recorded history and cannot be renamed`);
       }
       await db.prepare('UPDATE products SET name = ? WHERE name = ?').bind(newName, currentName).run();
     },

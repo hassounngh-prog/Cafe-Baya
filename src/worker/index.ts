@@ -6,7 +6,12 @@ import {
   type AuthDeps,
 } from '../core/auth.ts';
 import { createD1CatalogueStore, type CatalogueStore, type D1CatalogueDatabase } from '../core/catalogue.ts';
-import { createD1CredentialStore, type D1CredentialDatabase } from '../core/credentials.ts';
+import {
+  createD1CredentialStore,
+  createSignInRateLimiter,
+  type D1CredentialDatabase,
+  type SignInKey,
+} from '../core/credentials.ts';
 import { createD1SaleStore, type D1SaleDatabase } from '../core/sales.ts';
 import { createD1StockStore, type D1StockDatabase } from '../core/stock.ts';
 import { buildDayTotals } from '../core/totals.ts';
@@ -29,9 +34,12 @@ interface Env {
   TOKEN_SECRET: string;
 }
 
-let authPromise: Promise<AuthCore> | undefined;
+const authCache = new Map<string, Promise<AuthCore>>();
 function authFor(env: Env): Promise<AuthCore> {
-  authPromise ??= (async () => {
+  const key = `${env.OWNER_USERNAME}\u0000${env.OWNER_PASSWORD}\u0000${env.TOKEN_SECRET}`;
+  const cached = authCache.get(key);
+  if (cached) return cached;
+  const pending = (async () => {
     const deps: AuthDeps = { store: createD1CredentialStore(env.DB), secret: env.TOKEN_SECRET };
     await seedOwnerCredential(deps, {
       username: env.OWNER_USERNAME,
@@ -39,7 +47,11 @@ function authFor(env: Env): Promise<AuthCore> {
     });
     return createAuth(deps);
   })();
-  return authPromise;
+  authCache.set(key, pending);
+  pending.catch(() => {
+    if (authCache.get(key) === pending) authCache.delete(key);
+  });
+  return pending;
 }
 
 function bearerToken(request: Request): string {
@@ -79,10 +91,21 @@ export default {
 
     if (path === '/auth/sign-in' && request.method === 'POST') {
       const input = (await request.json()) as { username: string; password: string };
+      const limiter = createSignInRateLimiter(env.DB);
+      const key: SignInKey = {
+        ip: request.headers.get('CF-Connecting-IP') || 'unknown',
+        username: input.username ?? '',
+      };
+      if (await limiter.blocked(key)) return new Response('Too many requests', { status: 429 });
       try {
-        return Response.json({ token: await (await authFor(env)).signIn(input) });
+        const token = await (await authFor(env)).signIn(input);
+        await limiter.clear(key);
+        return Response.json({ token });
       } catch (error) {
-        if (error instanceof AuthenticationError) return new Response('Invalid credentials', { status: 401 });
+        if (error instanceof AuthenticationError) {
+          await limiter.recordFailure(key);
+          return new Response('Invalid credentials', { status: 401 });
+        }
         throw error;
       }
     }

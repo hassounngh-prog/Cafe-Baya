@@ -2,7 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from './index.ts';
 import { createD1CatalogueStore, type CatalogueStore, type D1CatalogueDatabase } from '../core/catalogue.ts';
-import type { CredentialRecord, D1CredentialDatabase } from '../core/credentials.ts';
+import {
+  createSignInRateLimiter,
+  type CredentialRecord,
+  type D1CredentialDatabase,
+  SIGN_IN_FAILURE_LIMIT,
+  SIGN_IN_WINDOW_MS,
+} from '../core/credentials.ts';
 import { createD1SaleStore, type D1SaleDatabase } from '../core/sales.ts';
 import { createD1StockStore, type D1StockDatabase } from '../core/stock.ts';
 import { buildSaleEntry, type Role, type Shift } from '../core/seam.ts';
@@ -30,11 +36,13 @@ type Undo = {
   undoneAt: string;
 };
 
-function fakeD1(): D1CredentialDatabase & D1StockDatabase & D1SaleDatabase & D1CatalogueDatabase & { batches: { sql: string }[][] } {
+function fakeD1(failOwnerInsert = false): D1CredentialDatabase & D1StockDatabase & D1SaleDatabase & D1CatalogueDatabase & { batches: { sql: string }[][] } {
   const credentials = new Map<string, CredentialRecord>();
+  let failSeed = failOwnerInsert;
   const movements: Movement[] = [];
   const sales: Sale[] = [];
   const undos: Undo[] = [];
+  const failures: { ip: string; username: string; failedAt: number }[] = [];
   const categories: string[] = [];
   const products: ProductRow[] = [];
   const statement = (sql: string, values: unknown[]) => ({
@@ -44,6 +52,10 @@ function fakeD1(): D1CredentialDatabase & D1StockDatabase & D1SaleDatabase & D1C
     },
     async run() {
       if (sql.startsWith('INSERT INTO credentials')) {
+        if (failSeed) {
+          failSeed = false;
+          throw new Error('seed unavailable');
+        }
         const [id, username, role, passwordHash, shift] = values as [string, string, Role, string, Shift | null];
         credentials.set(username, { id, username, role, passwordHash, ...(shift ? { shift } : {}) });
       } else if (sql.startsWith('INSERT INTO categories')) {
@@ -72,6 +84,14 @@ function fakeD1(): D1CredentialDatabase & D1StockDatabase & D1SaleDatabase & D1C
           string, string, string, string, number, number, string,
         ];
         undos.push({ id, targetId, worker, product, quantity, unitPriceSnapshot, undoneAt });
+      } else if (sql.startsWith('INSERT INTO auth_sign_in_failures')) {
+        const [ip, username, failedAt] = values as [string, string, number];
+        failures.push({ ip, username, failedAt });
+      } else if (sql.startsWith('DELETE FROM auth_sign_in_failures')) {
+        const [ip, username] = values as [string, string];
+        for (let i = failures.length - 1; i >= 0; i--) {
+          if (failures[i].ip === ip && failures[i].username === username) failures.splice(i, 1);
+        }
       }
       return undefined;
     },
@@ -92,6 +112,20 @@ function fakeD1(): D1CredentialDatabase & D1StockDatabase & D1SaleDatabase & D1C
       if (sql.startsWith('SELECT id FROM undo_entries')) {
         const row = undos.find((undo) => undo.targetId === values[0]);
         return (row ? { id: row.id } : null) as T;
+      }
+      if (sql.startsWith('SELECT COUNT(*) AS count FROM auth_sign_in_failures')) {
+        const [ip, username, cutoff] = values as [string, string, number];
+        const count = failures.filter(
+          (failure) => failure.ip === ip && failure.username === username && failure.failedAt > cutoff,
+        ).length;
+        return { count } as T;
+      }
+      const historyTable = ['sale_entries', 'undo_entries', 'stock_movements'].find((table) =>
+        sql.startsWith(`SELECT 1 AS used FROM ${table}`),
+      );
+      if (historyTable) {
+        const rows = historyTable === 'sale_entries' ? sales : historyTable === 'undo_entries' ? undos : movements;
+        return (rows.some((row) => row.product === values[0]) ? { used: 1 } : null) as T;
       }
       return null as T;
     },
@@ -158,6 +192,39 @@ function request(path: string, method: string, body: object, token?: string): Pr
       ...(method === 'GET' ? {} : { body: JSON.stringify(body) }),
     }),
     env,
+  );
+}
+
+function makeEnv(overrides: Partial<typeof env> = {}): typeof env {
+  return {
+    ASSETS: { async fetch() { return new Response('asset'); } },
+    DB: fakeD1(),
+    OWNER_USERNAME: 'owner',
+    OWNER_PASSWORD: 'owner-password',
+    TOKEN_SECRET: crypto.randomUUID(),
+    ...overrides,
+  };
+}
+
+function requestFrom(
+  target: typeof env,
+  path: string,
+  method: string,
+  body: object,
+  token?: string,
+  ip?: string,
+): Promise<Response> {
+  return worker.fetch(
+    new Request(`https://example.test${path}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(ip ? { 'CF-Connecting-IP': ip } : {}),
+      },
+      ...(method === 'GET' ? {} : { body: JSON.stringify(body) }),
+    }),
+    target,
   );
 }
 
@@ -744,3 +811,122 @@ test('transfer two stock movements are written in one atomic D1 batch', async ()
     ['comptoir', 2],
   ]);
 });
+
+
+test('sign-in is rate limited by IP and username: five failures block with 429', async () => {
+  const ip = '198.51.100.10';
+  const username = 'rate-limit-blocked';
+  for (let i = 0; i < SIGN_IN_FAILURE_LIMIT; i++) {
+    const attempt = await requestFrom(env, '/auth/sign-in', 'POST', { username, password: 'wrong' }, undefined, ip);
+    assert.equal(attempt.status, 401);
+  }
+  const blocked = await requestFrom(env, '/auth/sign-in', 'POST', { username, password: 'wrong' }, undefined, ip);
+  assert.equal(blocked.status, 429);
+  assert.match(await blocked.text(), /too many requests/i);
+
+  // The same username from another IP has its own counter.
+  const otherIp = await requestFrom(
+    env, '/auth/sign-in', 'POST', { username, password: 'wrong' }, undefined, '198.51.100.11',
+  );
+  assert.equal(otherIp.status, 401);
+  // The same IP with another username is unaffected.
+  const otherUser = await requestFrom(
+    env, '/auth/sign-in', 'POST', { username: 'rate-limit-other', password: 'wrong' }, undefined, ip,
+  );
+  assert.equal(otherUser.status, 401);
+});
+
+test('sign-in without CF-Connecting-IP falls back to one shared key per username', async () => {
+  const username = 'rate-limit-fallback';
+  for (let i = 0; i < SIGN_IN_FAILURE_LIMIT; i++) {
+    assert.equal((await requestFrom(env, '/auth/sign-in', 'POST', { username, password: 'wrong' })).status, 401);
+  }
+  assert.equal((await requestFrom(env, '/auth/sign-in', 'POST', { username, password: 'wrong' })).status, 429);
+});
+
+test('a successful sign-in clears that IP+username failure counter', async () => {
+  const owner = await requestFrom(env, '/auth/sign-in', 'POST', {
+    username: env.OWNER_USERNAME,
+    password: env.OWNER_PASSWORD,
+  });
+  const { token } = (await owner.json()) as { token: string };
+  const credential = { username: 'rate-limit-clear', password: 'correct', shift: 'morning' as const };
+  assert.equal((await requestFrom(env, '/auth/worker-credentials', 'POST', credential, token)).status, 201);
+
+  const ip = '198.51.100.12';
+  for (let i = 0; i < SIGN_IN_FAILURE_LIMIT - 1; i++) {
+    assert.equal(
+      (await requestFrom(env, '/auth/sign-in', 'POST', { username: credential.username, password: 'wrong' }, undefined, ip)).status,
+      401,
+    );
+  }
+  assert.equal(
+    (await requestFrom(env, '/auth/sign-in', 'POST', { username: credential.username, password: credential.password }, undefined, ip)).status,
+    200,
+  );
+  for (let i = 0; i < SIGN_IN_FAILURE_LIMIT - 1; i++) {
+    assert.equal(
+      (await requestFrom(env, '/auth/sign-in', 'POST', { username: credential.username, password: 'wrong' }, undefined, ip)).status,
+      401,
+    );
+  }
+  assert.equal(
+    (await requestFrom(env, '/auth/sign-in', 'POST', { username: credential.username, password: credential.password }, undefined, ip)).status,
+    200,
+  );
+});
+
+test('failures older than the window no longer block sign-in', async () => {
+  let current = 1_000_000;
+  const limiter = createSignInRateLimiter(fakeD1(), () => current);
+  const key = { ip: 'window-ip', username: 'window-user' };
+  for (let i = 0; i < SIGN_IN_FAILURE_LIMIT; i++) await limiter.recordFailure(key);
+  assert.equal(await limiter.blocked(key), true);
+  current += SIGN_IN_WINDOW_MS + 1;
+  assert.equal(await limiter.blocked(key), false);
+  await limiter.clear(key);
+  assert.equal(await limiter.blocked(key), false);
+});
+
+test('authFor keys its cache by owner credentials and token secret', async () => {
+  const a = makeEnv({ TOKEN_SECRET: crypto.randomUUID() });
+  const b = makeEnv({ TOKEN_SECRET: crypto.randomUUID() });
+  const signedIn = await requestFrom(a, '/auth/sign-in', 'POST', {
+    username: a.OWNER_USERNAME,
+    password: a.OWNER_PASSWORD,
+  });
+  assert.equal(signedIn.status, 200);
+  const { token } = (await signedIn.json()) as { token: string };
+  assert.equal((await requestFrom(a, '/catalogue', 'GET', {}, token)).status, 200);
+  assert.equal((await requestFrom(b, '/catalogue', 'GET', {}, token)).status, 401);
+});
+
+test('authFor seeds the owner for each distinct credential set', async () => {
+  const a = makeEnv({ OWNER_USERNAME: 'owner-a', OWNER_PASSWORD: 'pw-a' });
+  const b = makeEnv({ OWNER_USERNAME: 'owner-b', OWNER_PASSWORD: 'pw-b' });
+  assert.equal(
+    (await requestFrom(a, '/auth/sign-in', 'POST', { username: 'owner-a', password: 'pw-a' })).status,
+    200,
+  );
+  assert.equal(
+    (await requestFrom(b, '/auth/sign-in', 'POST', { username: 'owner-b', password: 'pw-b' })).status,
+    200,
+  );
+});
+
+test('a failed owner seed is not cached: the next sign-in retries', async () => {
+  const target = makeEnv({
+    DB: fakeD1(true),
+    OWNER_USERNAME: 'flaky-owner',
+    OWNER_PASSWORD: 'pw',
+  });
+  await assert.rejects(
+    () => requestFrom(target, '/auth/sign-in', 'POST', { username: 'flaky-owner', password: 'pw' }),
+    /seed unavailable/,
+  );
+  assert.equal(
+    (await requestFrom(target, '/auth/sign-in', 'POST', { username: 'flaky-owner', password: 'pw' })).status,
+    200,
+  );
+});
+

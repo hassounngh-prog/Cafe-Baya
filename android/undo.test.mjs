@@ -49,3 +49,13 @@ test('wrapped passphrase is committed before the database opens', () => {
   assert.match(keystore, /putString\(WRAPPED[^\n]*\.commit\(\)/);
   assert.doesNotMatch(keystore, /putString\(WRAPPED[^\n]*\.apply\(\)/);
 });
+
+// Finding 12: an entry still queued locally never reached the Core, so /undo refuses it.
+test('Undo reverses unsynced entries locally and keeps them out of later sync batches', () => {
+  const activity = read('app/src/main/java/com/coffe/worker/MainActivity.kt');
+
+  // Unsynced entries are reversed locally instead of being posted to the Core.
+  assert.match(activity, /if \(store\.unsynced\(\)\.any\s*\{[^}]*it\.id == entry\.id\s*\}/);
+  // Later sync batches send only unsynced entries, so locally undone ones stay excluded.
+  assert.match(activity, /val entries = store\.unsynced\(\)/);
+});

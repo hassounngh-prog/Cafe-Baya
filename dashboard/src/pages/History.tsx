@@ -9,7 +9,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 import { api, type SalesData, type StockData, type StockMovement } from '../api.ts';
 import { controlStyle } from '../layout.ts';
-import { BusyNote, LoadError, useResource } from '../ui.tsx';
+import { BusyNote, InlineLoadError, LoadError, useResource } from '../ui.tsx';
 
 type HistoryData = { stock: StockData; sales: SalesData };
 type Row = {
@@ -76,7 +76,7 @@ export function HistoryPage() {
   const { phase, data, error, busy, reload } = useResource(load, noMovements);
   const [kind, setKind] = useState('all');
 
-  if (phase === 'error') return <LoadError message={error} onRetry={() => void reload()} />;
+  if (phase === 'error' && !data) return <LoadError message={error} onRetry={() => void reload()} />;
   if (phase === 'loading' || phase === 'idle' || !data) {
     return (
       <VStack gap={3}>
@@ -103,6 +103,7 @@ export function HistoryPage() {
       <Heading level={1}>History</Heading>
       <Text>Recorded activity only — no entry can be edited or deleted.</Text>
       {busy && <BusyNote>Refreshing history…</BusyNote>}
+      {error && <InlineLoadError message={error} onRetry={() => void reload()} />}
       <label>
         <Text>Kind</Text>
         <select style={controlStyle} value={kind} onChange={(event) => setKind(event.target.value)}>

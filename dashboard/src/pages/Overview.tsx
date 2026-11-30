@@ -8,7 +8,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 import { api, type DayTotals, type SalesData, type Totals } from '../api.ts';
 import { controlStyle, labelStyle, pageStyle, wrapStyle } from '../layout.ts';
-import { BusyNote, LoadError, useResource } from '../ui.tsx';
+import { BusyNote, InlineLoadError, LoadError, useResource } from '../ui.tsx';
 
 function tunisiaToday(): string {
   const parts = new Intl.DateTimeFormat('en-GB', {
@@ -44,7 +44,7 @@ export function OverviewPage() {
   );
   const { phase, data, error, busy, reload } = useResource(load, noSales);
 
-  if (phase === 'error') return <LoadError message={error} onRetry={() => void reload()} />;
+  if (phase === 'error' && !data) return <LoadError message={error} onRetry={() => void reload()} />;
   if (phase === 'loading' || phase === 'idle') {
     return (
       <VStack gap={3} style={pageStyle}>
@@ -76,6 +76,7 @@ export function OverviewPage() {
     <VStack gap={4} style={pageStyle}>
       <Heading level={1}>Overview</Heading>
       {busy && <BusyNote>Refreshing figures…</BusyNote>}
+      {error && <InlineLoadError message={error} onRetry={() => void reload()} />}
       <label style={labelStyle}>
         <Text style={wrapStyle}>Date (Tunisia)</Text>
         <input type="date" value={date} onChange={(event) => setDate(event.target.value)} required style={controlStyle} />
@@ -85,8 +86,8 @@ export function OverviewPage() {
       <TotalsCard title="Afternoon Shift, 14:00–22:00" totals={data.totals.afternoon} />
       <Heading level={2}>Combined Total</Heading>
       <TotalsCard title={`Combined Total for ${data.totals.date}`} totals={data.totals.combined} />
-      <Heading level={2}>Recorded sales</Heading>
-      <Text style={wrapStyle}>Total quantity: {totalQuantity} · Total money: {money}</Text>
+      <Heading level={2}>All-time recorded sales</Heading>
+      <Text style={wrapStyle}>Across all dates — not limited to {data.totals.date}. Total quantity: {totalQuantity} · Total money: {money}</Text>
       {[...quantities].map(([product, quantity]) => (
         <Text key={product} style={wrapStyle}>{product} — {quantity}</Text>
       ))}
