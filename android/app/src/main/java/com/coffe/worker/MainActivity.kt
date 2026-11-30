@@ -24,6 +24,8 @@ class MainActivity : Activity() {
     private var worker: String = ""
     private var products: List<ApiClient.ProductQuantity> = emptyList()
     private lateinit var status: TextView
+    private lateinit var formCard: LinearLayout
+    private lateinit var productCard: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,7 +56,7 @@ class MainActivity : Activity() {
             layoutParams = matchWidth(space(R.dimen.spacing_3))
         }
 
-        val formCard = LinearLayout(this).apply {
+        formCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = resources.getDrawable(R.drawable.bg_card, theme)
             setPadding(space(R.dimen.spacing_4), space(R.dimen.spacing_4), space(R.dimen.spacing_4), space(R.dimen.spacing_4))
@@ -65,7 +67,7 @@ class MainActivity : Activity() {
         }
 
         val productList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val productCard = LinearLayout(this).apply {
+        productCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             background = resources.getDrawable(R.drawable.bg_card, theme)
@@ -114,6 +116,9 @@ class MainActivity : Activity() {
                             "Signed in as $enteredUser — tap a Product to record one unit"
                         }
                         productCard.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+                        formCard.visibility = View.GONE
+                        username.text.clear()
+                        password.text.clear()
                         products = items
                         render(productList)
                     }
@@ -266,6 +271,8 @@ class MainActivity : Activity() {
 
     private fun sessionExpired() {
         token = null
+        formCard.visibility = View.VISIBLE
+        productCard.visibility = View.GONE
         status.text = "Session expired — sign in again"
     }
 }

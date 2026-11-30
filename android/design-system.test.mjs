@@ -52,6 +52,13 @@ test('Worker product tile shows quantity and unit label only', () => {
   assert.doesNotMatch(kt, /unitPrice|Unit Price|money/i);
 });
 
+test('sign-in form hides after success and returns after expiry', () => {
+  const kt = read('java/com/coffe/worker/MainActivity.kt');
+  assert.match(kt, /formCard\.visibility = View\.GONE/);
+  assert.match(kt, /username\.text\.clear\(\)/);
+  assert.match(kt, /password\.text\.clear\(\)/);
+  assert.match(kt, /formCard\.visibility = View\.VISIBLE/);
+});
 test('empty product card and full-page card background are absent', () => {
   const kt = read('java/com/coffe/worker/MainActivity.kt');
   assert.match(kt, /visibility = View\.GONE/);
