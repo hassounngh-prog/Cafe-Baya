@@ -19,3 +19,33 @@ test('Android client wires the Worker Undo action to the Core and marks the reve
   assert.match(store, /CREATE TABLE IF NOT EXISTS undos/);
   assert.match(store, /NOT IN \(SELECT target_id FROM undos\)/);
 });
+
+test('401 is distinct from offline and forces re-sign-in', () => {
+  const api = read('app/src/main/java/com/coffe/worker/ApiClient.kt');
+  const activity = read('app/src/main/java/com/coffe/worker/MainActivity.kt');
+
+  assert.match(api, /class UnauthorizedException/);
+  assert.match(api, /if \(code == 401\) throw UnauthorizedException\(\)/);
+  assert.match(activity, /catch \(error: UnauthorizedException\)/);
+  assert.match(activity, /token = null/);
+  assert.match(activity, /Session expired/);
+});
+
+test('product tile counts only unsynced local entries', () => {
+  const activity = read('app/src/main/java/com/coffe/worker/MainActivity.kt');
+  const store = read('app/src/main/java/com/coffe/worker/SaleEntryStore.kt');
+
+  assert.match(store, /CREATE TABLE IF NOT EXISTS synced/);
+  assert.match(store, /fun markSynced/);
+  assert.match(store, /fun unsynced\(\)/);
+  assert.match(store, /NOT IN \(SELECT id FROM synced\)/);
+  assert.match(activity, /store\.unsynced\(\)/);
+  assert.match(activity, /store\.markSynced\(entries\)/);
+});
+
+test('wrapped passphrase is committed before the database opens', () => {
+  const keystore = read('app/src/main/java/com/coffe/worker/KeystorePassphrase.kt');
+
+  assert.match(keystore, /putString\(WRAPPED[^\n]*\.commit\(\)/);
+  assert.doesNotMatch(keystore, /putString\(WRAPPED[^\n]*\.apply\(\)/);
+});

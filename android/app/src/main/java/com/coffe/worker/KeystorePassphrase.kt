@@ -49,7 +49,7 @@ object KeystorePassphrase {
             .let { Base64.encodeToString(it, Base64.NO_WRAP) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
         val blob = cipher.iv + cipher.doFinal(passphrase.toByteArray(Charsets.UTF_8))
-        prefs.edit().putString(WRAPPED, Base64.encodeToString(blob, Base64.DEFAULT)).apply()
+        prefs.edit().putString(WRAPPED, Base64.encodeToString(blob, Base64.DEFAULT)).commit()
         return passphrase.toCharArray()
     }
 }

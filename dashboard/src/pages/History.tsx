@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
@@ -69,10 +69,11 @@ function buildRows({ stock, sales }: HistoryData): Row[] {
 }
 
 export function HistoryPage() {
-  const { phase, data, error, busy, reload } = useResource(
-    () => Promise.all([api.stock(), api.saleEntries()]).then(([stock, sales]) => ({ stock, sales })),
-    noMovements,
+  const load = useCallback(
+    (): Promise<HistoryData> => Promise.all([api.stock(), api.saleEntries()]).then(([stock, sales]) => ({ stock, sales })),
+    [],
   );
+  const { phase, data, error, busy, reload } = useResource(load, noMovements);
   const [kind, setKind] = useState('all');
 
   if (phase === 'error') return <LoadError message={error} onRetry={() => void reload()} />;

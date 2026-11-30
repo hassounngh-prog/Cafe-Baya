@@ -10,6 +10,7 @@ export interface D1SaleStatement {
 
 export interface D1SaleDatabase {
   prepare(sql: string): D1SaleStatement;
+  batch(statements: D1SaleStatement[]): Promise<unknown[]>;
 }
 
 export interface SaleStore {
@@ -31,22 +32,26 @@ export function createD1SaleStore(db: D1SaleDatabase): SaleStore {
         .bind(entry.idempotencyKey)
         .first<{ id: string }>();
       if (prior) return false;
-      // shortcut: pre-check plus a UNIQUE idempotency_key, not a D1 batch; fine at one café's volume.
-      await db
-        .prepare(
-          'INSERT INTO sale_entries (id, idempotency_key, product, worker, shift, recorded_at, unit_price_snapshot, quantity) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        )
-        .bind(
-          entry.id,
-          entry.idempotencyKey,
-          entry.product,
-          entry.worker,
-          entry.shift,
-          entry.recordedAt,
-          entry.unitPriceSnapshot,
-          entry.quantity,
-        )
-        .run();
+      // The entry and its Comptoir stock movement land in one D1 batch transaction.
+      await db.batch([
+        db
+          .prepare(
+            'INSERT INTO sale_entries (id, idempotency_key, product, worker, shift, recorded_at, unit_price_snapshot, quantity) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          )
+          .bind(
+            entry.id,
+            entry.idempotencyKey,
+            entry.product,
+            entry.worker,
+            entry.shift,
+            entry.recordedAt,
+            entry.unitPriceSnapshot,
+            entry.quantity,
+          ),
+        db
+          .prepare('INSERT INTO stock_movements (id, product, location, quantity, kind) VALUES (?, ?, ?, ?, ?)')
+          .bind(crypto.randomUUID(), entry.product, 'comptoir', -1, 'sale'),
+      ]);
       return true;
     },
     async appendUndo(undo) {
@@ -55,12 +60,17 @@ export function createD1SaleStore(db: D1SaleDatabase): SaleStore {
         .bind(undo.targetId)
         .first<{ id: string }>();
       if (prior) return false;
-      await db
-        .prepare(
-          'INSERT INTO undo_entries (id, target_id, worker, product, quantity, unit_price_snapshot, undone_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        )
-        .bind(undo.id, undo.targetId, undo.worker, undo.product, undo.quantity, undo.unitPriceSnapshot, undo.undoneAt)
-        .run();
+      // The undo and its reversing stock movement land in one D1 batch transaction.
+      await db.batch([
+        db
+          .prepare(
+            'INSERT INTO undo_entries (id, target_id, worker, product, quantity, unit_price_snapshot, undone_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          )
+          .bind(undo.id, undo.targetId, undo.worker, undo.product, undo.quantity, undo.unitPriceSnapshot, undo.undoneAt),
+        db
+          .prepare('INSERT INTO stock_movements (id, product, location, quantity, kind) VALUES (?, ?, ?, ?, ?)')
+          .bind(crypto.randomUUID(), undo.product, 'comptoir', 1, 'undo'),
+      ]);
       return true;
     },
     async entries() {

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useCallback, useState, type FormEvent } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
@@ -15,10 +15,11 @@ type StockView = { stock: StockData; catalogue: Catalogue };
 const noProducts = (data: StockView): boolean => data.catalogue.products.length === 0;
 
 export function StockPage() {
-  const { phase, data, error, busy, reload } = useResource(
-    () => Promise.all([api.stock(), api.catalogue()]).then(([stock, catalogue]) => ({ stock, catalogue })),
-    noProducts,
+  const load = useCallback(
+    (): Promise<StockView> => Promise.all([api.stock(), api.catalogue()]).then(([stock, catalogue]) => ({ stock, catalogue })),
+    [],
   );
+  const { phase, data, error, busy, reload } = useResource(load, noProducts);
   const settingCount = useAction('Opening count set.');
   const transferring = useAction('Transfer recorded.');
   const [product, setProduct] = useState('');
