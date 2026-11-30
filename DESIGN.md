@@ -303,4 +303,4 @@ When implementing UI:
 - `docs/adr/0007-owner-dashboard-pages-and-session.md`
 - `docs/adr/0008-dashboard-loading-and-state-model.md`
 - `dashboard/package.json` — Astryx 0.7.17, theme-neutral 0.7.17, React 19.3.1, react-router 8.5.3
-- `C:\Users\asus\AppData\Local\hermes\design-md\awesome-design-md\design-md\oura\DESIGN.md` — visual seed (MIT, VoltAgent)
+- `design-md/oura/DESIGN.md` — visual seed (MIT, VoltAgent)

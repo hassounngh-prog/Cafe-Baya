@@ -29,7 +29,12 @@ export function useResource<T>(load: () => Promise<T>, isEmpty: (data: T) => boo
       const data = await load();
       setState({ phase: isEmpty(data) ? 'empty' : 'success', data, error: '', busy: false });
     } catch (error) {
-      setState((previous) => ({ ...previous, phase: 'error', error: toMessage(error), busy: false }));
+      setState((previous) => ({
+        ...previous,
+        phase: previous.data === undefined ? 'error' : previous.phase,
+        error: toMessage(error),
+        busy: false,
+      }));
     }
   }, [load, isEmpty]);
   useEffect(() => {
@@ -66,6 +71,20 @@ export function LoadError({ message, onRetry }: { message: string; onRetry: () =
       status="error"
       role="alert"
       title="This page could not load"
+      description={message}
+      endContent={<Button label="Retry" variant="secondary" onClick={onRetry} />}
+    />
+  );
+}
+
+// Shown beside stale page content when a background refresh fails.
+export function InlineLoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <Banner
+      status="error"
+      container="section"
+      role="alert"
+      title="Could not refresh"
       description={message}
       endContent={<Button label="Retry" variant="secondary" onClick={onRetry} />}
     />

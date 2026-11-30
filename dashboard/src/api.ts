@@ -3,7 +3,7 @@ const TOKEN_KEY = 'coffe.owner.token';
 
 export const getToken = (): string | null => sessionStorage.getItem(TOKEN_KEY);
 export const saveToken = (token: string): void => sessionStorage.setItem(TOKEN_KEY, token);
-export const clearSession = (): void => sessionStorage.clear();
+export const clearSession = (): void => sessionStorage.removeItem(TOKEN_KEY);
 
 export type Location = 'debou' | 'comptoir';
 export type Shift = 'morning' | 'afternoon';

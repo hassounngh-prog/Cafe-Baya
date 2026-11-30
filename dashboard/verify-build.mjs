@@ -4,15 +4,20 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 const dist = new URL('./dist/', import.meta.url);
 const html = readFileSync(new URL('index.html', dist), 'utf8');
 assert.match(html, /<div id="root"><\/div>/);
-const script = html.match(/src="([^"]+\.js)"/)?.[1];
-assert.ok(script, 'built entry script missing in dist/index.html');
-const asset = script.replace(/^\//, '');
-assert.ok(existsSync(new URL(asset, dist)), `built asset missing: ${asset}`);
+const imports = [...html.matchAll(/(?:src|href)="([^"]+\.(?:js|css))"/g)].map((match) => match[1]);
+assert.ok(imports.some((path) => /^\/assets\/index-.*\.js$/.test(path)), 'built entry script missing in dist/index.html');
+assert.ok(imports.some((path) => /^\/assets\/index-.*\.css$/.test(path)), 'built stylesheet missing in dist/index.html');
+for (const path of imports) {
+  const asset = path.replace(/^\//, '');
+  assert.ok(existsSync(new URL(asset, dist)), `built asset missing: ${asset}`);
+}
 
-// Route-level lazy splits pages into separate chunks; check every emitted chunk.
+// Route-level lazy splits each named page into its own chunk.
 const assets = new URL('assets/', dist);
 const chunks = readdirSync(assets).filter((name) => name.endsWith('.js'));
-assert.ok(chunks.length >= 6, `expected code-split chunks, found ${chunks.length}`);
+for (const page of ['Overview', 'Catalogue', 'Stock', 'History', 'Credentials', 'NotFound']) {
+  assert.ok(chunks.some((name) => name.startsWith(`${page}-`)), `built JS is missing the ${page} page chunk`);
+}
 const bundle = chunks.map((name) => readFileSync(new URL(name, assets), 'utf8')).join('\n');
 
 for (const needle of [

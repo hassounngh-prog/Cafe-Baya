@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
-test('dashboard routes, session and API paths are wired', () => {
+test('wiring smoke test: dashboard routes, session and API paths are wired', () => {
   const html = read('index.html');
   const main = read('src/main.tsx');
   const app = read('src/App.tsx');
@@ -72,4 +72,27 @@ test('dashboard routes, session and API paths are wired', () => {
   ]) {
     assert.ok(api.includes(path), `API path missing from src/api.ts: ${path}`);
   }
+});
+
+test('clearSession removes only the Owner token key', () => {
+  const api = read('src/api.ts');
+  assert.match(api, /sessionStorage\.removeItem\(TOKEN_KEY\)/);
+  assert.doesNotMatch(api, /sessionStorage\.clear\(\)/);
+});
+
+test('a failed refetch keeps stale data visible with an inline error', () => {
+  const ui = read('src/ui.tsx');
+  assert.match(ui, /phase: previous\.data === undefined \? 'error' : previous\.phase/);
+  assert.match(ui, /export function InlineLoadError/);
+  for (const page of ['Overview', 'History', 'Stock']) {
+    const source = read(`src/pages/${page}.tsx`);
+    assert.match(source, /phase === 'error' && !data/, `${page} still blanks stale data`);
+    assert.match(source, /<InlineLoadError message=\{error\}/, `${page} has no inline refetch error`);
+  }
+});
+
+test('Overview labels the all-time section apart from date-scoped Shift totals', () => {
+  const source = read('src/pages/Overview.tsx');
+  assert.match(source, /All-time recorded sales/);
+  assert.match(source, /not limited to/);
 });
