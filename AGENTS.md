@@ -1,12 +1,12 @@
 # Coffe — Café Operations App
 
-Internal café operations app. The repo currently holds documentation only — no application code or toolchain.
+Internal café operations app. Workers record SaleEntries offline on Android; the Owner uses a React dashboard on Cloudflare Workers and D1.
 
 ## Repo state
 
-- No source code, package.json, pyproject.toml, Cargo.toml, go.mod, Makefile, CI configs, lockfiles, or tests.
-- No build, test, lint, or dev-server commands exist. Do not invent them; add them here only when a toolchain is actually introduced.
-- No env vars, ports, generated files, or credentials are defined.
+- Source, tests, lockfiles and CI exist: TypeScript Core, Worker API, React dashboard, Kotlin Android client.
+- Verification commands: `npm test`, `npm run typecheck`, `npm run typecheck:dashboard`, `npm run check:dashboard`.
+- Migrations: `node scripts/apply-migrations.mjs --local` or `--remote`. Runtime secrets are set with Wrangler, never committed.
 
 ## Required agent behavior in this repo
 
@@ -20,7 +20,7 @@ Non-Hermes agents: apply the same behaviors natively. If the skills conflict, ke
 
 ## Pitfalls
 
-- With no toolchain present, "run the tests" has no concrete command here. Check the repo before claiming any verification ran.
+- Run `npm test` plus the relevant typechecks before claiming verification; CI runs the same gates before deploy.
 
 ## Agent skills
 
